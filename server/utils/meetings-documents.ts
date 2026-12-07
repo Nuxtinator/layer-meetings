@@ -3,7 +3,8 @@
 // Peers speak the y-websocket sync and awareness messages, plus two of our
 // own: an auth message carrying a ticket, and a Markdown snapshot of the doc.
 // Rooms persist to meetings_documents shortly after each change and when the
-// last peer leaves; each save also updates the notes' version history.
+// last peer leaves; each save also updates the notes' version history and
+// tells the people it newly mentions.
 import * as Y from 'yjs'
 import * as syncProtocol from 'y-protocols/sync'
 import * as awarenessProtocol from 'y-protocols/awareness'
@@ -15,6 +16,7 @@ import { txScopeFor } from '#core/server/utils/after-commit'
 import { signScopedToken, verifyScopedToken } from '#core/server/utils/auth'
 import type { MeetingsTx } from './meetings-helpers'
 import { recordMeetingsRevision, type MeetingsRevisionBaseline } from './meetings-document-revisions'
+import { meetingsMentionedUserIds, notifyMeetingsMentions } from './meetings-mentions'
 import {
   MEETINGS_DOC_FIELD,
   meetingsFragmentBlocks,
@@ -75,6 +77,8 @@ interface Room {
   restoredFrom: string | null
   // The notes as saved when the room loaded, for a meeting with no version yet.
   baseline: { ydoc: Uint8Array, at: Date, by: string | null } | null
+  // Who the saved notes mention, so a save tells only the people it adds.
+  mentioned: Set<string>
   saving: Promise<void>
 }
 
@@ -119,6 +123,7 @@ function roomFor(orgId: string | null, meetingId: string): Room {
     startRevision: false,
     restoredFrom: null,
     baseline: null,
+    mentioned: new Set(),
     saving: Promise.resolve()
   }
 
@@ -132,6 +137,7 @@ function roomFor(orgId: string | null, meetingId: string): Room {
     const ydoc = new Uint8Array(row.ydoc)
     Y.applyUpdate(doc, ydoc, 'load')
     room.baseline = { ydoc, at: new Date(row.updated_at), by: row.updated_by }
+    room.mentioned = meetingsMentionedUserIds(meetingsFragmentToMarkdown(doc.getXmlFragment(MEETINGS_DOC_FIELD)))
   })
 
   doc.on('update', (update: Uint8Array, origin: unknown) => {
@@ -207,6 +213,9 @@ async function save(room: Room): Promise<void> {
     restoredFrom: room.restoredFrom
   }
   const baseline = room.baseline
+  const mentioned = meetingsMentionedUserIds(revision.markdown)
+  // A restore brings back old text: the people it mentions were told then.
+  const newlyMentioned = revision.restoredFrom ? [] : [...mentioned].filter(id => !room.mentioned.has(id))
   room.editors.clear()
   // A restore stands as its own version: edits after it start the next one.
   room.startRevision = revision.restoredFrom !== null
@@ -228,8 +237,10 @@ async function save(room: Room): Promise<void> {
         ...revision,
         baseline: baseline ? () => baselineMarkdown(baseline) : null
       })
+      await notifyMeetingsMentions(tx, room, room.updatedBy, newlyMentioned)
     })
     room.baseline = null
+    room.mentioned = mentioned
   } catch (e) {
     room.dirty = true
     for (const id of revision.editors) room.editors.add(id)

@@ -14,7 +14,7 @@
   "nuxtinator": {
     "requires": {
       "@nuxtinator/core": ">=3.5.0",
-      "@nuxtinator/records": ">=0.15.0",
+      "@nuxtinator/records": ">=0.16.0",
       "@nuxtinator/views": ">=0.1.0"
     }
   },
@@ -22,6 +22,8 @@
     "@tiptap/core": "^3.0.0",
     "@tiptap/extension-code": "^3.0.0",
     "@tiptap/extension-collaboration": "^3.0.0",
+    "@tiptap/extension-list": "^3.0.0",
+    "@tiptap/extension-mention": "^3.0.0",
     "@tiptap/markdown": "^3.0.0",
     "@tiptap/pm": "^3.0.0",
     "@tiptap/starter-kit": "^3.0.0",
