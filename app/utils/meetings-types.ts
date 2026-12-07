@@ -82,3 +82,11 @@ export interface SuggestedMeetingTask {
   assignee_user_id: string | null
   due_date: string | null
 }
+
+export interface MeetingNotesRevision {
+  id: string
+  edited_by: MeetingsUser[]
+  restored_from: { id: string, updated_at: string } | null
+  created_at: string
+  updated_at: string
+}

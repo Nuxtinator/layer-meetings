@@ -39,6 +39,16 @@ Open documents are held in memory on the server and saved to
 `meetings_documents` (Yjs state plus a Markdown copy) shortly after each
 change, so the layer assumes a single app server.
 
+The notes keep a **version history** (the history button in the notes header).
+Every save also lands in `meetings_document_revisions` as Markdown: edits made
+within ten minutes of a version starting fold into it, so steady typing leaves
+one version every ten minutes, each listing who edited it. A write through
+`meetings_write_notes` and a restore each get their own version, with the
+notes as they were kept as the one before. Anyone who can see the meeting can
+read the versions; those who can edit it can restore one, which changes the
+notes live for everyone. Notes written before version history existed become
+the first version the next time someone edits them.
+
 **Tasks** lists the meeting's task records (those whose `meeting` field
 points at it) through the records API: add, edit, tick done (the task's
 first closed status) and delete in place, with a link to each task's record
