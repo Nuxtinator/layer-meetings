@@ -1,5 +1,5 @@
 import type { H3Event } from 'h3'
-import type { Expression, ExpressionBuilder, SqlBool, Transaction } from 'kysely'
+import type { Expression, ExpressionBuilder, Selectable, SqlBool, Transaction } from 'kysely'
 import { sql } from 'kysely'
 import { z } from 'zod'
 import type { Database } from '#core/server/database/schema'
@@ -79,19 +79,17 @@ export function meetingsVisibleTo(ctx: TenantContext) {
 }
 
 export interface MeetingAccess {
-  meeting: Omit<MeetingsTable, 'id' | 'starts_at' | 'created_at' | 'updated_at'> & {
-    id: string
-    starts_at: Date
-    created_at: Date
-    updated_at: Date
-  }
+  meeting: Selectable<MeetingsTable>
   canEdit: boolean
   canDelete: boolean
+  canChangeVisibility: boolean
 }
 
 // Loads a meeting the caller may see, with what they may do to it. A private
-// meeting the caller can't see is reported as missing. The creator, user
-// participants and meetings admins may edit; the creator and admins may delete.
+// meeting the caller can't see is reported as missing. Anyone who can see an
+// org-wide meeting may edit it; a private one only its creator, user
+// participants and meetings admins. The creator and admins may delete it and
+// change who can see it.
 export async function requireMeeting(tx: MeetingsTx, ctx: TenantContext, id: string, need: 'view' | 'edit' = 'view'): Promise<MeetingAccess> {
   const meeting = await tx.selectFrom('meetings').selectAll().where('id', '=', id).executeTakeFirst()
   if (!meeting) throw createError({ statusCode: 404, statusMessage: 'Meeting not found' })
@@ -105,13 +103,20 @@ export async function requireMeeting(tx: MeetingsTx, ctx: TenantContext, id: str
 
   const admin = isMeetingsAdmin(ctx)
   const isCreator = meeting.created_by === ctx.userId
-  const canEdit = isCreator || !!participant || admin
-  const canView = meeting.visibility === 'org' || canEdit
+  const canEdit = meeting.visibility === 'org' || isCreator || !!participant || admin
+  const canView = canEdit
   if (!canView) throw createError({ statusCode: 404, statusMessage: 'Meeting not found' })
   if (need === 'edit' && !canEdit) {
-    throw createError({ statusCode: 403, statusMessage: 'Only the creator and participants can edit this meeting' })
+    throw createError({ statusCode: 403, statusMessage: 'You can not edit this meeting' })
   }
-  return { meeting, canEdit, canDelete: isCreator || admin }
+  return { meeting, canEdit, canDelete: isCreator || admin, canChangeVisibility: isCreator || admin }
+}
+
+// Refuses a visibility change from someone other than the creator or a meetings
+// admin. Sending the meeting's current visibility is not a change.
+export function requireVisibilityChange(access: MeetingAccess, visibility: string | undefined): void {
+  if (visibility === undefined || visibility === access.meeting.visibility || access.canChangeVisibility) return
+  throw createError({ statusCode: 403, statusMessage: 'Only the creator and meetings admins can change who can see this meeting' })
 }
 
 export async function touchMeeting(tx: MeetingsTx, meetingId: string): Promise<void> {

@@ -4,8 +4,8 @@
 // Every tool takes an optional `org` slug and runs inside `withOrgPermission`,
 // the kernel the HTTP routes use, with the same rules: reads take
 // `meetings.read`; creating a meeting takes `meetings.create`; changing one
-// takes `meetings.read` plus being its creator, a team member on it, or a
-// meetings admin. A meeting's tasks are records `task` records, so adding them
+// takes `meetings.read`, and for a private meeting also being its creator, a
+// team member on it, or a meetings admin. A meeting's tasks are records `task` records, so adding them
 // also needs the records task create permission.
 import { z } from 'zod'
 import { createError } from 'h3'
@@ -22,6 +22,7 @@ import {
   meetingsUserOrUnknown,
   meetingsVisibleTo,
   requireMeeting,
+  requireVisibilityChange,
   touchMeeting,
   type MeetingsTx
 } from '../server/utils/meetings-helpers'
@@ -49,7 +50,7 @@ const summaryInput = meetingsSummaryInput
   .describe(`One plain-text sentence (at most ${MEETINGS_MAX_SUMMARY_CHARS} characters) shown under the title in the meetings list, so people can tell meetings apart: the specific topics, decisions or outcomes, not the title or date again. null or an empty string clears it.`)
 const locationInput = z.string().trim().max(500).nullable()
 const visibilityInput = z.enum(['org', 'private'])
-  .describe('"org": everyone in the org who can read meetings sees it. "private": only its creator, its team members and meetings admins.')
+  .describe('"org": everyone in the org who can read meetings sees and edits it. "private": only its creator, its team members and meetings admins.')
 const transcriptInput = z.string().max(MAX_TRANSCRIPT_CHARS).nullable()
   .describe('The meeting transcript as plain text. Replaces any transcript already there; null or an empty string clears it.')
 const tagsInput = meetingsTagsInput
@@ -248,7 +249,7 @@ export const createMeetingTool = defineMcpTool({
     starts_at: startsAtInput,
     location: locationInput.optional(),
     visibility: visibilityInput.optional(),
-    participant_user_ids: z.array(userIdInput).max(100).optional().describe('Team members on the meeting (user ids from meetings_list_people). Team members can edit the meeting.'),
+    participant_user_ids: z.array(userIdInput).max(100).optional().describe('Team members on the meeting (user ids from meetings_list_people). Team members can edit the meeting even when it is private.'),
     guests: z.array(z.object({
       name: z.string().trim().min(1).max(200),
       email: z.string().trim().email().max(320).optional()
@@ -292,7 +293,7 @@ export const createMeetingTool = defineMcpTool({
 export const updateMeetingTool = defineMcpTool({
   name: 'meetings_update',
   title: 'Update Meeting',
-  description: 'Change a meeting\'s title, summary, time, location, visibility, tags or transcript. Only the fields you pass change; a transcript or tag list you pass replaces the one there. Requires being able to edit the meeting.',
+  description: 'Change a meeting\'s title, summary, time, location, visibility, tags or transcript. Only the fields you pass change; a transcript or tag list you pass replaces the one there. Requires being able to edit the meeting; changing visibility requires being its creator or a meetings admin.',
   appId: 'meetings',
   scope: 'meetings.read',
   input: z.object({
@@ -308,7 +309,8 @@ export const updateMeetingTool = defineMcpTool({
   }).strict(),
   handler: async ({ org, meeting_id, ...fields }, ctx) => {
     return await run(ctx, org, 'meetings.read', async (tx, tenant) => {
-      await requireMeeting(tx, tenant, meeting_id, 'edit')
+      const access = await requireMeeting(tx, tenant, meeting_id, 'edit')
+      requireVisibilityChange(access, fields.visibility)
 
       const updates: Record<string, unknown> = {}
       if (fields.title !== undefined) updates.title = fields.title

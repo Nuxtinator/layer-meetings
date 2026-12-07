@@ -3,7 +3,7 @@ import { z } from 'zod'
 import { sql } from 'kysely'
 import { withOrgPermission } from '#tenant/server'
 import { logUpdate } from '#core/server/utils/activity-logger'
-import { parseMeetingsBody, requireMeeting, requireMeetingsId } from '../../../../utils/meetings-helpers'
+import { parseMeetingsBody, requireMeeting, requireMeetingsId, requireVisibilityChange } from '../../../../utils/meetings-helpers'
 import { meetingsSummaryInput } from '../../../../utils/meetings-summary'
 import { meetingsTagsInput } from '../../../../utils/meetings-tags'
 
@@ -23,7 +23,8 @@ export default defineEventHandler(async (event) => {
   const id = requireMeetingsId(event)
   const body = parseMeetingsBody(Body, await readBody(event))
   return await withOrgPermission(event, { appId: 'meetings' }, 'meetings.read', async (tx, ctx) => {
-    await requireMeeting(tx, ctx, id, 'edit')
+    const access = await requireMeeting(tx, ctx, id, 'edit')
+    requireVisibilityChange(access, body.visibility)
 
     const updates: Record<string, unknown> = {}
     if (body.title !== undefined) updates.title = body.title

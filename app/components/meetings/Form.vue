@@ -5,7 +5,7 @@ import { MEETINGS_DEFAULT_VISIBILITY, MEETINGS_MAX_SUMMARY_CHARS, MEETINGS_VISIB
 import { meetingsErrorMessage } from '../../composables/useMeetingsApi'
 
 const props = defineProps<{
-  meeting: Pick<MeetingDetail, 'id' | 'title' | 'summary' | 'starts_at' | 'location' | 'visibility' | 'tags'> | null
+  meeting: Pick<MeetingDetail, 'id' | 'title' | 'summary' | 'starts_at' | 'location' | 'visibility' | 'tags' | 'can_change_visibility'> | null
 }>()
 
 const open = defineModel<boolean>('open', { required: true })
@@ -52,6 +52,8 @@ watch(open, (isOpen) => {
   form.visibility = m?.visibility ?? MEETINGS_DEFAULT_VISIBILITY
   loadKnownTags()
 }, { immediate: true })
+
+const canChangeVisibility = computed(() => props.meeting?.can_change_visibility ?? true)
 
 const canSave = computed(() => !!form.title.trim() && !!form.starts_at)
 
@@ -149,7 +151,7 @@ async function submit() {
 
         <UFormField>
           <template #label>
-            Who can see it <InfoTip text="Participants only: the creator, team members added as participants, and meetings admins." />
+            Who can see and edit it <InfoTip text="Everyone in the org: anyone who can read meetings. Participants only: the creator, team members added as participants, and meetings admins. Only the creator and meetings admins can delete it or change who can see it." />
           </template>
           <div class="grid grid-cols-2 gap-2">
             <UButton
@@ -159,6 +161,7 @@ async function submit() {
               :variant="form.visibility === o.value ? 'soft' : 'outline'"
               :color="form.visibility === o.value ? 'primary' : 'neutral'"
               :aria-pressed="form.visibility === o.value"
+              :disabled="!canChangeVisibility"
               class="justify-center"
               @click="form.visibility = o.value"
             >
