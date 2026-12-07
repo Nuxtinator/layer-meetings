@@ -16,7 +16,7 @@ import { countMeetingTasks } from '../../../../utils/meetings-tasks'
 export default defineEventHandler(async (event) => {
   const id = requireMeetingsId(event)
   return await withOrgPermission(event, { appId: 'meetings' }, 'meetings.read', async (tx, ctx) => {
-    const { meeting, canEdit, canDelete } = await requireMeeting(tx, ctx, id)
+    const { meeting, canEdit, canDelete, canChangeVisibility } = await requireMeeting(tx, ctx, id)
 
     const [participants, attachmentRows, tasks, mine] = await Promise.all([
       tx.selectFrom('meetings_participants')
@@ -58,6 +58,7 @@ export default defineEventHandler(async (event) => {
         updated_at: meeting.updated_at,
         can_edit: canEdit,
         can_delete: canDelete,
+        can_change_visibility: canChangeVisibility,
         participants: participants.map(p => ({
           id: p.id,
           user: meetingsUserOrNull(users, p.user_id),

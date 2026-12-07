@@ -17,8 +17,8 @@ records, so they show up in everyone's task views.
 | **Note** | One per user per meeting, in Markdown, private to its author |
 | **Task** | A `task` record (records layer) whose `meeting` field points at the meeting |
 
-Visibility is `org` (everyone with `meetings.read`) or `private` (the
-creator, team members on the meeting, and `meetings.admin`). Only the key is
+Visibility is `org` (everyone with `meetings.read` can see and edit it) or
+`private` (only the creator, team members on the meeting, and `meetings.admin`). Only the key is
 stored; labels live in [app/utils/meetings-format.ts](app/utils/meetings-format.ts).
 
 ## UI
@@ -62,8 +62,9 @@ up to 4 GB each.
 
 ## Access
 
-- The creator, team members on the meeting, and `meetings.admin` can edit it.
-- The creator and `meetings.admin` can delete it.
+- Anyone who can see an org-wide meeting can edit it. A private meeting can be
+  edited by its creator, team members on it, and `meetings.admin`.
+- The creator and `meetings.admin` can delete it and change its visibility.
 - Anyone who can see a meeting can keep their own private notes on it.
 - Anyone who can see a meeting can see its tasks (a records visibility
   source); editing them follows the records layer's task permissions.
@@ -91,7 +92,7 @@ Without the `ai` layer, or with no model, the buttons are hidden.
 ## Permissions
 
 - `meetings.access` — open the app
-- `meetings.read` — see org-wide meetings and private ones you are on
+- `meetings.read` — see and edit org-wide meetings, and private ones you are on
 - `meetings.create` — add meetings
 - `meetings.admin` — see and edit every meeting
 
@@ -125,8 +126,11 @@ registers these tools (via [modules/meetings-mcp.ts](modules/meetings-mcp.ts)):
 | `meetings_write_notes` | Appends Markdown to the shared meeting notes, or replaces them | `meetings.read` |
 | `meetings_add_tasks` | Tasks linked to the meeting, with assignee and due date | `meetings.read` |
 
-Changing a meeting follows the same rules as the app: you must be its creator,
-a team member on it, or a meetings admin. `meetings_add_tasks` also needs the
+Changing a meeting follows the same rules as the app: anyone who can see an
+org-wide meeting can change it; a private one needs its creator, a team member
+on it, or a meetings admin. Admin rights come through the
+`meetings.admin` scope, which the layer advertises alongside the tools' scopes;
+a token without it acts as a non-admin. `meetings_add_tasks` also needs the
 records task create permission. `meetings_write_notes` writes through the open
 document, so anyone editing the notes sees the change live; Markdown is
 converted with the editor's own schema

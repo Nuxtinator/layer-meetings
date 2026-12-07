@@ -1,10 +1,13 @@
 <script setup lang="ts">
 // The meeting's shared notes, edited live by everyone who can edit the
 // meeting, with each other's cursors. Others who can see the meeting watch
-// it update read-only.
-import type { EditorToolbarItem } from '@nuxt/ui'
+// it update read-only. The editor matches a card's description: checklists,
+// "@" to mention someone (they're told when the notes save) and "#" to link
+// a card, from the toolbar or the "/" menu.
+import type { EditorSuggestionMenuItem, EditorToolbarItem } from '@nuxt/ui'
 import { Extension } from '@tiptap/core'
 import Collaboration from '@tiptap/extension-collaboration'
+import { TaskItem, TaskList } from '@tiptap/extension-list'
 import { yCursorPlugin } from '@tiptap/y-tiptap'
 import { RECORDS_COLOR_MARKS } from '#records/editor'
 import { useMeetingsDocument } from '../../composables/useMeetingsDocument'
@@ -17,7 +20,11 @@ const { doc, awareness, status, synced, canEdit, ready, peers, queueSnapshot } =
 
 const historyOpen = ref(false)
 
+const { openHref, openChip, recordSearch, peopleSearch, handlers } = useRecordsRichTextChips({ readonly: () => !canEdit.value })
+
 const extensions = [
+  TaskList,
+  TaskItem.configure({ nested: true }),
   ...RECORDS_COLOR_MARKS,
   Collaboration.configure({ document: doc }),
   Extension.create({
@@ -25,6 +32,43 @@ const extensions = [
     addProseMirrorPlugins: () => [yCursorPlugin(awareness)]
   })
 ]
+
+// Links and "#" chips open on click, in view-only notes too.
+const editorProps = {
+  handleClickOn(_view: unknown, _pos: number, node: { type: { name: string }, attrs: Record<string, unknown> }, _nodePos: number, event: MouseEvent) {
+    return openChip(node, event)
+  },
+  handleClick(_view: unknown, _pos: number, event: MouseEvent) {
+    const href = (event.target as HTMLElement | null)?.closest('a')?.getAttribute('href')
+    if (!href) return false
+    event.preventDefault()
+    openHref(href, event)
+    return true
+  }
+}
+
+const slashItems = [
+  [
+    { type: 'label', label: 'Text' },
+    { kind: 'heading', level: 1, label: 'Heading 1', icon: 'i-lucide-heading-1' },
+    { kind: 'heading', level: 2, label: 'Heading 2', icon: 'i-lucide-heading-2' },
+    { kind: 'heading', level: 3, label: 'Heading 3', icon: 'i-lucide-heading-3' },
+    { kind: 'blockquote', label: 'Quote', icon: 'i-lucide-text-quote' },
+    { kind: 'codeBlock', label: 'Code block', icon: 'i-lucide-square-code' },
+    { kind: 'horizontalRule', label: 'Divider', icon: 'i-lucide-minus' }
+  ],
+  [
+    { type: 'label', label: 'Lists' },
+    { kind: 'bulletList', label: 'Bulleted list', icon: 'i-lucide-list' },
+    { kind: 'orderedList', label: 'Numbered list', icon: 'i-lucide-list-ordered' },
+    { kind: 'taskList', label: 'Checklist', icon: 'i-lucide-list-checks' }
+  ],
+  [
+    { type: 'label', label: 'Insert' },
+    { kind: 'personMention', label: 'Mention someone', icon: 'i-lucide-at-sign' },
+    { kind: 'recordLink', label: 'Link a card', icon: 'i-lucide-hash' }
+  ]
+] as EditorSuggestionMenuItem[][]
 
 const tip = (text: string) => ({ 'tooltip': { text }, 'aria-label': text })
 const toolbarItems = [
@@ -43,10 +87,13 @@ const toolbarItems = [
   [
     { kind: 'bulletList', icon: 'i-lucide-list', ...tip('Bulleted list') },
     { kind: 'orderedList', icon: 'i-lucide-list-ordered', ...tip('Numbered list') },
+    { kind: 'taskList', icon: 'i-lucide-list-checks', ...tip('Checklist') },
     { kind: 'blockquote', icon: 'i-lucide-text-quote', ...tip('Quote') }
   ],
   [
-    { slot: 'link' }
+    { slot: 'link' },
+    { kind: 'personMention', icon: 'i-lucide-at-sign', ...tip('Mention someone (@)') },
+    { kind: 'recordLink', icon: 'i-lucide-hash', ...tip('Link a card (#)') }
   ]
 ] as EditorToolbarItem[][]
 
@@ -133,9 +180,10 @@ function onMarkdown(value: unknown) {
       :extensions="extensions"
       :editable="canEdit"
       :image="false"
-      :mention="false"
-      placeholder="Shared notes for everyone in the meeting…"
-      class="flex-1 min-h-0 flex flex-col meetings-team-notes"
+      :handlers="handlers"
+      :editor-props="editorProps"
+      placeholder="Shared notes for everyone in the meeting, or type / for headings, lists and more…"
+      class="flex-1 min-h-0 flex flex-col meetings-team-notes records-rich-text"
       :ui="{ content: 'min-h-0 overflow-y-auto', base: 'px-4 py-3 sm:px-6 min-h-full' }"
       @update:model-value="onMarkdown"
     >
@@ -152,6 +200,29 @@ function onMarkdown(value: unknown) {
           <RecordsFieldsRichTextColorPopover :editor="editor" />
         </template>
       </UEditorToolbar>
+      <template v-if="canEdit">
+        <UEditorSuggestionMenu
+          :editor="editor"
+          :items="slashItems"
+          plugin-key="insertMenu"
+        />
+        <UEditorMentionMenu
+          v-model:search-term="peopleSearch.term.value"
+          :editor="editor"
+          :items="peopleSearch.items.value"
+          char="@"
+          plugin-key="personMentionMenu"
+          ignore-filter
+        />
+        <UEditorMentionMenu
+          v-model:search-term="recordSearch.term.value"
+          :editor="editor"
+          :items="recordSearch.items.value"
+          char="#"
+          plugin-key="recordLinkMenu"
+          ignore-filter
+        />
+      </template>
     </UEditor>
 
     <MeetingsNotesHistory

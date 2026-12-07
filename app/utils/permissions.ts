@@ -14,11 +14,11 @@ export const MEETINGS_PERMISSION_META: Record<string, { title: string, descripti
   },
   'meetings.read': {
     title: 'Read meetings',
-    description: 'View meetings shared with the whole org, and private meetings you take part in.'
+    description: 'View and edit meetings shared with the whole org, and private meetings you take part in.'
   },
   'meetings.create': {
     title: 'Create meetings',
-    description: 'Add new meetings. Creators and participants can edit a meeting.'
+    description: 'Add new meetings.'
   },
   'meetings.admin': {
     title: 'Manage all meetings',

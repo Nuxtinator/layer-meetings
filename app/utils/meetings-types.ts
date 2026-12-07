@@ -70,6 +70,7 @@ export interface MeetingDetail {
   updated_at: string
   can_edit: boolean
   can_delete: boolean
+  can_change_visibility: boolean
   participants: MeetingParticipant[]
   attachments: MeetingAttachment[]
   /** The meeting's tasks: all of them, and the ones still open. */

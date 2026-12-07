@@ -5,6 +5,8 @@ import { getSchema, type JSONContent } from '@tiptap/core'
 import type { Schema } from '@tiptap/pm/model'
 import StarterKit from '@tiptap/starter-kit'
 import Code from '@tiptap/extension-code'
+import { TaskItem, TaskList } from '@tiptap/extension-list'
+import Mention from '@tiptap/extension-mention'
 import { MarkdownManager } from '@tiptap/markdown'
 import { prosemirrorJSONToYXmlFragment, yXmlFragmentToProseMirrorRootNode } from '@tiptap/y-tiptap'
 import type * as Y from 'yjs'
@@ -20,6 +22,10 @@ function kit() {
     const extensions = [
       StarterKit.configure({ undoRedo: false, code: false }),
       Code.extend({ excludes: 'code' }),
+      // Checklists, people ("@") and record links ("#"), as the editor has them.
+      TaskList,
+      TaskItem.configure({ nested: true }),
+      Mention,
       ...RECORDS_COLOR_MARKS
     ]
     editorKit = {
