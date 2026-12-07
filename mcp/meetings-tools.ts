@@ -29,6 +29,7 @@ import { countMeetingTasks, MEETINGS_TASK_FIELD } from '../server/utils/meetings
 import { MEETINGS_MAX_TAG_CHARS, MEETINGS_MAX_TAGS, meetingsTagsInput } from '../server/utils/meetings-tags'
 import { meetingsSummaryInput } from '../server/utils/meetings-summary'
 import { readMeetingsDocument, writeMeetingsDocument } from '../server/utils/meetings-documents'
+import { MeetingsSectionError } from '../server/utils/meetings-markdown'
 
 const MAX_TRANSCRIPT_CHARS = 2_000_000
 const MAX_NOTES_CHARS = 512 * 1024
@@ -371,24 +372,37 @@ export const addParticipantsTool = defineMcpTool({
 export const writeNotesTool = defineMcpTool({
   name: 'meetings_write_notes',
   title: 'Write Meeting Notes',
-  description: 'Write Markdown into a meeting\'s shared meeting notes, the one document everyone on the meeting edits together. mode "append" (the default) adds it after what is there; "replace" overwrites the whole document. Anyone with the notes open sees the change live. Headings, bold, italic, lists, links, quotes and code are kept, and so are highlights and text colors: ==text== highlights in yellow, =={red}text== in another color, {red}text{/red} colors the text (colors: yellow, red, teal, green, purple). Returns the notes as they now read. If meetings_get shows the meeting has no summary, set one with meetings_update after writing the notes. Requires being able to edit the meeting.',
+  description: 'Write Markdown into a meeting\'s shared meeting notes, the one document everyone on the meeting edits together. mode "append" (the default) adds it after what is there; "replace" overwrites the whole document; "section" replaces only what is under one heading (pass `heading`; up to the next heading of the same or a higher level), leaving the rest, and edits people are making there, alone. Prefer "section" to revise part of notes others may be editing: "replace" overwrites changes made since you last read them. Anyone with the notes open sees the change live. Headings, bold, italic, lists, links, quotes and code are kept, and so are highlights and text colors: ==text== highlights in yellow, =={red}text== in another color, {red}text{/red} colors the text (colors: yellow, red, teal, green, purple). Returns the notes as they now read. If meetings_get shows the meeting has no summary, set one with meetings_update after writing the notes. Requires being able to edit the meeting.',
   appId: 'meetings',
   scope: 'meetings.read',
   input: z.object({
     org: orgInput,
     meeting_id: meetingIdInput,
     markdown: z.string().min(1).max(MAX_NOTES_CHARS),
-    mode: z.enum(['append', 'replace']).optional().describe('"append" (default) or "replace".')
+    mode: z.enum(['append', 'replace', 'section']).optional().describe('"append" (default), "replace", or "section" (replace what is under `heading`).'),
+    heading: z.string().min(1).max(500).optional().describe('With mode "section": the heading whose content to replace, e.g. "Deliverables" (case and leading #s ignored).')
   }).strict(),
   handler: async (input, ctx) => {
     const mode = input.mode ?? 'append'
+    if (mode === 'section' && !input.heading) throw createError({ statusCode: 400, statusMessage: 'mode "section" needs a heading' })
+    if (mode !== 'section' && input.heading) throw createError({ statusCode: 400, statusMessage: 'heading goes with mode "section"' })
     const target = await run(ctx, input.org, 'meetings.read', async (tx, tenant) => {
       await requireMeeting(tx, tenant, input.meeting_id, 'edit')
       return { orgId: tenant.orgId ?? null, meetingId: input.meeting_id }
     })
-    const notes = await writeMeetingsDocument(target, ctx.auth.userId, input.markdown, mode)
+    let written: Awaited<ReturnType<typeof writeMeetingsDocument>>
+    try {
+      written = await writeMeetingsDocument(target, ctx.auth.userId, input.markdown, mode === 'section' ? { section: input.heading! } : mode)
+    } catch (e) {
+      if (e instanceof MeetingsSectionError) throw createError({ statusCode: 400, statusMessage: e.message })
+      throw e
+    }
     await mcpLog('UPDATE', 'meetings_documents', input.meeting_id, ctx, { mode, chars: input.markdown.length })
-    return text(`${mode === 'append' ? 'Appended to' : 'Replaced'} the meeting notes.`, { meeting_id: input.meeting_id, mode, notes_md: notes })
+    const { notes, section } = written
+    const message = section
+      ? `Replaced the section "${section.heading}" (${section.removed} block${section.removed === 1 ? '' : 's'} out, ${section.added} in). The rest of the notes is unchanged.`
+      : `${mode === 'append' ? 'Appended to' : 'Replaced'} the meeting notes.`
+    return text(message, { meeting_id: input.meeting_id, mode, ...(section ? { section } : {}), notes_md: notes })
   }
 })
 

@@ -11,6 +11,7 @@ import * as encoding from 'lib0/encoding'
 import * as decoding from 'lib0/decoding'
 import type { Peer } from 'crossws'
 import { sql } from 'kysely'
+import type { JSONContent } from '@tiptap/core'
 import { txScopeFor } from '#core/server/utils/after-commit'
 import { signScopedToken, verifyScopedToken } from '#core/server/utils/auth'
 import type { MeetingsTx } from './meetings-helpers'
@@ -20,7 +21,9 @@ import {
   meetingsFragmentBlocks,
   meetingsFragmentToMarkdown,
   meetingsMarkdownToBlocks,
-  setMeetingsFragmentBlocks
+  replaceMeetingsSection,
+  setMeetingsFragmentBlocks,
+  type MeetingsSectionEdit
 } from './meetings-markdown'
 
 export const MEETINGS_DOC_MESSAGE = { sync: 0, awareness: 1, snapshot: 2, auth: 3 } as const
@@ -387,20 +390,24 @@ export async function readMeetingsDocument(tx: MeetingsTx, target: MeetingsDocTa
   }
 }
 
-// Appends Markdown to the shared notes, or replaces them with it, through the
-// room so everyone with the notes open sees the change live. The write gets
-// its own version, with the notes as they were saved as the one before it;
-// `restoredFrom` marks it as restoring that version. Saves before returning
-// when nobody has the notes open. Returns the notes as Markdown.
+// Appends Markdown to the shared notes, replaces them with it, or replaces
+// what sits under one heading (`{ section: heading }`, the rest untouched),
+// through the room so everyone with the notes open sees the change live.
+// Unchanged blocks keep their identity, so edits people are making elsewhere
+// in the notes carry on. The write gets its own version, with the notes as
+// they were saved as the one before it; `restoredFrom` marks it as restoring
+// that version. Saves before returning when nobody has the notes open.
+// Returns the notes as Markdown, and for a section edit what it changed.
 export async function writeMeetingsDocument(
   target: MeetingsDocTarget,
   userId: string,
   markdown: string,
-  mode: 'append' | 'replace',
+  mode: 'append' | 'replace' | { section: string },
   options: { restoredFrom?: string } = {}
-): Promise<string> {
+): Promise<{ notes: string, section: Omit<MeetingsSectionEdit, 'blocks'> | null }> {
   const room = roomFor(target.orgId, target.meetingId)
   let result: string
+  let section: Omit<MeetingsSectionEdit, 'blocks'> | null = null
   try {
     await room.loaded
     if (room.timer) {
@@ -408,11 +415,20 @@ export async function writeMeetingsDocument(
       room.timer = null
     }
     await persist(room)
-    room.startRevision = true
-    room.restoredFrom = options.restoredFrom ?? null
     const fragment = room.doc.getXmlFragment(MEETINGS_DOC_FIELD)
     const added = meetingsMarkdownToBlocks(markdown)
-    const blocks = mode === 'append' ? [...meetingsFragmentBlocks(fragment), ...added] : added
+    let blocks: JSONContent[]
+    if (mode === 'replace') {
+      blocks = added
+    } else if (mode === 'append') {
+      blocks = [...meetingsFragmentBlocks(fragment), ...added]
+    } else {
+      const { blocks: edited, ...change } = replaceMeetingsSection(meetingsFragmentBlocks(fragment), mode.section, added)
+      blocks = edited
+      section = change
+    }
+    room.startRevision = true
+    room.restoredFrom = options.restoredFrom ?? null
     room.doc.transact(() => setMeetingsFragmentBlocks(fragment, blocks), { userId })
     // A write that changed nothing leaves no version to mark as a restore.
     if (!room.dirty) room.restoredFrom = null
@@ -436,5 +452,5 @@ export async function writeMeetingsDocument(
       await closeRoomIfEmpty(room)
     }
   }
-  return result
+  return { notes: result, section }
 }
