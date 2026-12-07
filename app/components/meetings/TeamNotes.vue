@@ -24,17 +24,28 @@ const extensions = [
   })
 ]
 
-const toolbarItems: EditorToolbarItem[][] = [
+const tip = (text: string) => ({ 'tooltip': { text }, 'aria-label': text })
+const toolbarItems = [
   [
-    { kind: 'heading', level: 2, icon: 'i-lucide-heading-2', tooltip: { text: 'Heading' } },
-    { kind: 'mark', mark: 'bold', icon: 'i-lucide-bold', tooltip: { text: 'Bold' } },
-    { kind: 'mark', mark: 'italic', icon: 'i-lucide-italic', tooltip: { text: 'Italic' } }
+    { kind: 'heading', level: 1, icon: 'i-lucide-heading-1', ...tip('Heading 1') },
+    { kind: 'heading', level: 2, icon: 'i-lucide-heading-2', ...tip('Heading 2') },
+    { kind: 'heading', level: 3, icon: 'i-lucide-heading-3', ...tip('Heading 3') }
   ],
   [
-    { kind: 'bulletList', icon: 'i-lucide-list', tooltip: { text: 'Bullet list' } },
-    { kind: 'orderedList', icon: 'i-lucide-list-ordered', tooltip: { text: 'Numbered list' } }
+    { kind: 'mark', mark: 'bold', icon: 'i-lucide-bold', ...tip('Bold') },
+    { kind: 'mark', mark: 'italic', icon: 'i-lucide-italic', ...tip('Italic') },
+    { kind: 'mark', mark: 'strike', icon: 'i-lucide-strikethrough', ...tip('Strikethrough') },
+    { kind: 'mark', mark: 'code', icon: 'i-lucide-code', ...tip('Code') }
+  ],
+  [
+    { kind: 'bulletList', icon: 'i-lucide-list', ...tip('Bulleted list') },
+    { kind: 'orderedList', icon: 'i-lucide-list-ordered', ...tip('Numbered list') },
+    { kind: 'blockquote', icon: 'i-lucide-text-quote', ...tip('Quote') }
+  ],
+  [
+    { slot: 'link' }
   ]
-]
+] as EditorToolbarItem[][]
 
 const statusLabel = computed(() => {
   if (status.value === 'connected') return synced.value ? 'Live' : 'Syncing…'
@@ -130,7 +141,11 @@ function onMarkdown(value: unknown) {
         :editor="editor"
         :items="toolbarItems"
         class="shrink-0 border-b border-(--ui-border) px-2 py-1 overflow-x-auto"
-      />
+      >
+        <template #link>
+          <RecordsFieldsRichTextLinkPopover :editor="editor" />
+        </template>
+      </UEditorToolbar>
     </UEditor>
 
     <MeetingsNotesHistory
