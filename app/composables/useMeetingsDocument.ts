@@ -13,6 +13,7 @@ const CURSOR_COLORS = ['#e5484d', '#f76b15', '#ffc53d', '#46a758', '#12a594', '#
 
 export interface MeetingsDocPeer {
   clientId: number
+  id: string
   name: string
   avatar: string
   color: string
@@ -53,7 +54,7 @@ export function useMeetingsDocument(meetingId: string) {
     const list: MeetingsDocPeer[] = []
     awareness.getStates().forEach((state, clientId) => {
       if (clientId === doc.clientID || !state.user) return
-      list.push({ clientId, name: state.user.name, avatar: state.user.avatar ?? '', color: state.user.color })
+      list.push({ clientId, id: state.user.id ?? '', name: state.user.name, avatar: state.user.avatar ?? '', color: state.user.color })
     })
     peers.value = list
   }
@@ -113,7 +114,7 @@ export function useMeetingsDocument(meetingId: string) {
     }
     if (stopped) return
     canEdit.value = res.can_edit
-    awareness.setLocalStateField('user', { name: res.user.display_name, avatar: res.user.avatar, color: colorFor(res.user.id) })
+    awareness.setLocalStateField('user', { id: res.user.id, name: res.user.display_name, avatar: res.user.avatar, color: colorFor(res.user.id) })
     ready.value = true
 
     const url = new URL('/api/meetings/document-socket', window.location.href)

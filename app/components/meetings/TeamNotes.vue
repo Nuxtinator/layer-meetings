@@ -69,11 +69,9 @@ function onMarkdown(value: unknown) {
             :text="`${p.name} is here`"
           >
             <UAvatar
-              :src="p.avatar || undefined"
-              :alt="p.name"
+              v-bind="userAvatarProps({ id: p.id, name: p.name, image: p.avatar })"
               size="2xs"
-              class="ring-2"
-              :style="{ '--tw-ring-color': p.color }"
+              class="ring-2 ring-(--ui-bg)"
             />
           </UTooltip>
         </div>
