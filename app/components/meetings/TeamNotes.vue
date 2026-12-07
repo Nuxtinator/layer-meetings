@@ -6,6 +6,7 @@ import type { EditorToolbarItem } from '@nuxt/ui'
 import { Extension } from '@tiptap/core'
 import Collaboration from '@tiptap/extension-collaboration'
 import { yCursorPlugin } from '@tiptap/y-tiptap'
+import { RECORDS_COLOR_MARKS } from '#records/editor'
 import { useMeetingsDocument } from '../../composables/useMeetingsDocument'
 
 const props = defineProps<{
@@ -17,6 +18,7 @@ const { doc, awareness, status, synced, canEdit, ready, peers, queueSnapshot } =
 const historyOpen = ref(false)
 
 const extensions = [
+  ...RECORDS_COLOR_MARKS,
   Collaboration.configure({ document: doc }),
   Extension.create({
     name: 'meetingsCursors',
@@ -35,7 +37,8 @@ const toolbarItems = [
     { kind: 'mark', mark: 'bold', icon: 'i-lucide-bold', ...tip('Bold') },
     { kind: 'mark', mark: 'italic', icon: 'i-lucide-italic', ...tip('Italic') },
     { kind: 'mark', mark: 'strike', icon: 'i-lucide-strikethrough', ...tip('Strikethrough') },
-    { kind: 'mark', mark: 'code', icon: 'i-lucide-code', ...tip('Code') }
+    { kind: 'mark', mark: 'code', icon: 'i-lucide-code', ...tip('Code') },
+    { slot: 'color' }
   ],
   [
     { kind: 'bulletList', icon: 'i-lucide-list', ...tip('Bulleted list') },
@@ -144,6 +147,9 @@ function onMarkdown(value: unknown) {
       >
         <template #link>
           <RecordsFieldsRichTextLinkPopover :editor="editor" />
+        </template>
+        <template #color>
+          <RecordsFieldsRichTextColorPopover :editor="editor" />
         </template>
       </UEditorToolbar>
     </UEditor>

@@ -8,6 +8,7 @@ import Code from '@tiptap/extension-code'
 import { MarkdownManager } from '@tiptap/markdown'
 import { prosemirrorJSONToYXmlFragment, yXmlFragmentToProseMirrorRootNode } from '@tiptap/y-tiptap'
 import type * as Y from 'yjs'
+import { RECORDS_COLOR_MARKS } from '#records/editor'
 
 // The Collaboration extension's default field, which the notes editor binds to.
 export const MEETINGS_DOC_FIELD = 'default'
@@ -18,7 +19,8 @@ function kit() {
   if (!editorKit) {
     const extensions = [
       StarterKit.configure({ undoRedo: false, code: false }),
-      Code.extend({ excludes: 'code' })
+      Code.extend({ excludes: 'code' }),
+      ...RECORDS_COLOR_MARKS
     ]
     editorKit = {
       schema: getSchema(extensions),
