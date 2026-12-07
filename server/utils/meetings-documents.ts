@@ -3,7 +3,7 @@
 // Peers speak the y-websocket sync and awareness messages, plus two of our
 // own: an auth message carrying a ticket, and a Markdown snapshot of the doc.
 // Rooms persist to meetings_documents shortly after each change and when the
-// last peer leaves.
+// last peer leaves; each save also updates the notes' version history.
 import * as Y from 'yjs'
 import * as syncProtocol from 'y-protocols/sync'
 import * as awarenessProtocol from 'y-protocols/awareness'
@@ -14,6 +14,7 @@ import { sql } from 'kysely'
 import { txScopeFor } from '#core/server/utils/after-commit'
 import { signScopedToken, verifyScopedToken } from '#core/server/utils/auth'
 import type { MeetingsTx } from './meetings-helpers'
+import { recordMeetingsRevision, type MeetingsRevisionBaseline } from './meetings-document-revisions'
 import {
   MEETINGS_DOC_FIELD,
   meetingsFragmentBlocks,
@@ -67,6 +68,14 @@ interface Room {
   updatedBy: string | null
   dirty: boolean
   timer: ReturnType<typeof setTimeout> | null
+  // Who changed the notes since the last save.
+  editors: Set<string>
+  // The next save starts a new version; restoredFrom marks it as a restore.
+  startRevision: boolean
+  restoredFrom: string | null
+  // The notes as saved when the room loaded, for a meeting with no version yet.
+  baseline: { ydoc: Uint8Array, at: Date, by: string | null } | null
+  saving: Promise<void>
 }
 
 const rooms = new Map<string, Room>()
@@ -105,12 +114,24 @@ function roomFor(orgId: string | null, meetingId: string): Room {
     markdown: null,
     updatedBy: null,
     dirty: false,
-    timer: null
+    timer: null,
+    editors: new Set(),
+    startRevision: false,
+    restoredFrom: null,
+    baseline: null,
+    saving: Promise.resolve()
   }
 
   room.loaded = txScopeFor(orgId)(async (tx) => {
-    const row = await tx.selectFrom('meetings_documents').select('ydoc').where('meeting_id', '=', meetingId).executeTakeFirst()
-    if (row) Y.applyUpdate(doc, new Uint8Array(row.ydoc), 'load')
+    const row = await tx
+      .selectFrom('meetings_documents')
+      .select(['ydoc', 'updated_at', 'updated_by'])
+      .where('meeting_id', '=', meetingId)
+      .executeTakeFirst()
+    if (!row) return
+    const ydoc = new Uint8Array(row.ydoc)
+    Y.applyUpdate(doc, ydoc, 'load')
+    room.baseline = { ydoc, at: new Date(row.updated_at), by: row.updated_by }
   })
 
   doc.on('update', (update: Uint8Array, origin: unknown) => {
@@ -122,7 +143,10 @@ function roomFor(orgId: string | null, meetingId: string): Room {
       if (conn !== origin) send(conn, message)
     }
     if (origin !== 'load') {
-      if (origin && typeof origin === 'object' && 'userId' in origin) room.updatedBy = (origin as Conn).userId
+      if (origin && typeof origin === 'object' && 'userId' in origin) {
+        room.updatedBy = (origin as Conn).userId
+        room.editors.add(room.updatedBy)
+      }
       schedulePersist(room)
     }
   })
@@ -154,23 +178,65 @@ function schedulePersist(room: Room) {
   }, PERSIST_DELAY_MS)
 }
 
-async function persist(room: Room): Promise<void> {
+function baselineMarkdown(baseline: NonNullable<Room['baseline']>): MeetingsRevisionBaseline {
+  const doc = new Y.Doc()
+  try {
+    Y.applyUpdate(doc, baseline.ydoc)
+    return { markdown: meetingsFragmentToMarkdown(doc.getXmlFragment(MEETINGS_DOC_FIELD)), at: baseline.at, by: baseline.by }
+  } finally {
+    doc.destroy()
+  }
+}
+
+// Saves run one at a time per room, so each sees the version the last one wrote.
+function persist(room: Room): Promise<void> {
+  const run = room.saving.then(() => save(room))
+  room.saving = run.catch(() => {})
+  return run
+}
+
+async function save(room: Room): Promise<void> {
   if (!room.dirty) return
   room.dirty = false
   const ydoc = Y.encodeStateAsUpdate(room.doc)
   const markdown = room.markdown
-  await txScopeFor(room.orgId)(async (tx) => {
-    await tx
-      .insertInto('meetings_documents')
-      .values({ meeting_id: room.meetingId, ydoc, body_md: markdown ?? '', updated_by: room.updatedBy })
-      .onConflict(oc => oc.column('meeting_id').doUpdateSet({
-        ydoc,
-        body_md: markdown ?? sql<string>`meetings_documents.body_md`,
-        updated_by: room.updatedBy,
-        updated_at: sql`now()`
-      }))
-      .execute()
-  })
+  const revision = {
+    markdown: meetingsFragmentToMarkdown(room.doc.getXmlFragment(MEETINGS_DOC_FIELD)),
+    editors: [...room.editors],
+    startNew: room.startRevision,
+    restoredFrom: room.restoredFrom
+  }
+  const baseline = room.baseline
+  room.editors.clear()
+  // A restore stands as its own version: edits after it start the next one.
+  room.startRevision = revision.restoredFrom !== null
+  room.restoredFrom = null
+  try {
+    await txScopeFor(room.orgId)(async (tx) => {
+      await tx
+        .insertInto('meetings_documents')
+        .values({ meeting_id: room.meetingId, ydoc, body_md: markdown ?? '', updated_by: room.updatedBy })
+        .onConflict(oc => oc.column('meeting_id').doUpdateSet({
+          ydoc,
+          body_md: markdown ?? sql<string>`meetings_documents.body_md`,
+          updated_by: room.updatedBy,
+          updated_at: sql`now()`
+        }))
+        .execute()
+      await recordMeetingsRevision(tx, {
+        meetingId: room.meetingId,
+        ...revision,
+        baseline: baseline ? () => baselineMarkdown(baseline) : null
+      })
+    })
+    room.baseline = null
+  } catch (e) {
+    room.dirty = true
+    for (const id of revision.editors) room.editors.add(id)
+    room.startRevision ||= revision.startNew
+    room.restoredFrom ??= revision.restoredFrom
+    throw e
+  }
 }
 
 async function closeRoomIfEmpty(room: Room) {
@@ -322,22 +388,34 @@ export async function readMeetingsDocument(tx: MeetingsTx, target: MeetingsDocTa
 }
 
 // Appends Markdown to the shared notes, or replaces them with it, through the
-// room so everyone with the notes open sees the change live. Saves before
-// returning when nobody has the notes open. Returns the notes as Markdown.
+// room so everyone with the notes open sees the change live. The write gets
+// its own version, with the notes as they were saved as the one before it;
+// `restoredFrom` marks it as restoring that version. Saves before returning
+// when nobody has the notes open. Returns the notes as Markdown.
 export async function writeMeetingsDocument(
   target: MeetingsDocTarget,
   userId: string,
   markdown: string,
-  mode: 'append' | 'replace'
+  mode: 'append' | 'replace',
+  options: { restoredFrom?: string } = {}
 ): Promise<string> {
   const room = roomFor(target.orgId, target.meetingId)
   let result: string
   try {
     await room.loaded
+    if (room.timer) {
+      clearTimeout(room.timer)
+      room.timer = null
+    }
+    await persist(room)
+    room.startRevision = true
+    room.restoredFrom = options.restoredFrom ?? null
     const fragment = room.doc.getXmlFragment(MEETINGS_DOC_FIELD)
     const added = meetingsMarkdownToBlocks(markdown)
     const blocks = mode === 'append' ? [...meetingsFragmentBlocks(fragment), ...added] : added
     room.doc.transact(() => setMeetingsFragmentBlocks(fragment, blocks), { userId })
+    // A write that changed nothing leaves no version to mark as a restore.
+    if (!room.dirty) room.restoredFrom = null
     result = meetingsFragmentToMarkdown(fragment)
     room.markdown = result
     room.updatedBy = userId

@@ -14,6 +14,8 @@ const props = defineProps<{
 
 const { doc, awareness, status, synced, canEdit, ready, peers, queueSnapshot } = useMeetingsDocument(props.meetingId)
 
+const historyOpen = ref(false)
+
 const extensions = [
   Collaboration.configure({ document: doc }),
   Extension.create({
@@ -91,7 +93,17 @@ function onMarkdown(value: unknown) {
         >
           View only
         </UBadge>
-        <InfoTip text="Everyone who can edit this meeting writes here together and sees each other's changes as they type." />
+        <UTooltip text="Version history">
+          <UButton
+            icon="i-lucide-history"
+            variant="ghost"
+            color="neutral"
+            size="xs"
+            aria-label="Version history"
+            @click="historyOpen = true"
+          />
+        </UTooltip>
+        <InfoTip text="Everyone who can edit this meeting writes here together and sees each other's changes as they type. Earlier versions are in the version history." />
       </div>
     </template>
 
@@ -122,6 +134,12 @@ function onMarkdown(value: unknown) {
         class="shrink-0 border-b border-(--ui-border) px-2 py-1 overflow-x-auto"
       />
     </UEditor>
+
+    <MeetingsNotesHistory
+      v-model:open="historyOpen"
+      :meeting-id="meetingId"
+      :can-edit="canEdit"
+    />
   </UCard>
 </template>
 

@@ -57,9 +57,20 @@ export interface MeetingsDocumentsTable {
   updated_at: Timestamp
 }
 
+export interface MeetingsDocumentRevisionsTable {
+  id: Generated<string>
+  meeting_id: string
+  body_md: string
+  edited_by: string[]
+  restored_from: string | null
+  created_at: Timestamp
+  updated_at: Timestamp
+}
+
 declare global {
   interface NuxtinatorDatabaseTables {
     meetings_documents: MeetingsDocumentsTable
+    meetings_document_revisions: MeetingsDocumentRevisionsTable
     meetings: MeetingsTable
     meetings_participants: MeetingsParticipantsTable
     meetings_attachments: MeetingsAttachmentsTable

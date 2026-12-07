@@ -17,6 +17,13 @@ export function formatMeetingDay(iso: string): string {
   return d.toLocaleDateString([], { weekday: 'short', year, month: 'short', day: 'numeric' })
 }
 
+// A point in time to the minute, for telling versions of the notes apart.
+export function formatMeetingsMoment(iso: string): string {
+  const d = new Date(iso)
+  const year = d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric'
+  return d.toLocaleString([], { year, month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })
+}
+
 export function formatDueDate(date: string): string {
   return new Date(`${date}T12:00`).toLocaleDateString([], { month: 'short', day: 'numeric', year: 'numeric' })
 }
