@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import type { MeetingDetail, MeetingsUser } from '../../utils/meetings-types'
-import { participantLabel } from '../../utils/meetings-format'
+import { MEETINGS_VISIBILITY_OPTIONS, participantLabel } from '../../utils/meetings-format'
 import { useMeetingsApi } from '../../composables/useMeetingsApi'
+import { useMeetingsPanelCollapsed } from '../../composables/useMeetingsPanelCollapsed'
 
 const props = defineProps<{
   meeting: MeetingDetail
@@ -13,6 +14,9 @@ const emit = defineEmits<{
 }>()
 
 const api = useMeetingsApi()
+const collapsed = useMeetingsPanelCollapsed('participants')
+
+const visibility = computed(() => MEETINGS_VISIBILITY_OPTIONS.find(o => o.value === props.meeting.visibility))
 
 const memberItems = computed(() => {
   const taken = new Set(props.meeting.participants.map(p => p.user?.id).filter(Boolean))
@@ -57,12 +61,26 @@ async function remove(p: MeetingDetail['participants'][number]) {
 </script>
 
 <template>
-  <UCard :ui="{ body: 'p-0 sm:p-0' }">
+  <UCard :ui="{ body: collapsed ? 'hidden' : 'p-0 sm:p-0', footer: collapsed ? 'hidden' : '' }">
     <template #header>
       <div class="flex items-center gap-2">
-        <h2 class="font-semibold flex-1">
-          Participants
-        </h2>
+        <MeetingsPanelTitle
+          v-model:collapsed="collapsed"
+          title="Participants"
+        />
+        <UTooltip
+          v-if="visibility"
+          :text="`Who can see this meeting: ${visibility.label.toLowerCase()}`"
+        >
+          <UBadge
+            :icon="visibility.icon"
+            color="neutral"
+            variant="subtle"
+            size="sm"
+          >
+            {{ visibility.short }}
+          </UBadge>
+        </UTooltip>
         <span class="text-xs text-(--ui-text-muted)">{{ meeting.participants.length }}</span>
       </div>
     </template>

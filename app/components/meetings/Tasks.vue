@@ -5,6 +5,7 @@
 import type { MeetingDetail, MeetingsUser } from '../../utils/meetings-types'
 import { formatDueDate, isOverdue } from '../../utils/meetings-format'
 import { useMeetingsApi } from '../../composables/useMeetingsApi'
+import { useMeetingsPanelCollapsed } from '../../composables/useMeetingsPanelCollapsed'
 
 const props = defineProps<{
   meeting: MeetingDetail
@@ -40,6 +41,7 @@ interface Task {
 }
 
 const api = useMeetingsApi()
+const collapsed = useMeetingsPanelCollapsed('tasks')
 const shareConfirm = useRecordsShareConfirm()
 const recordsTypes = useRecordsTypes()
 const typePath = useRecordsTypePath()
@@ -190,12 +192,13 @@ const canSuggest = computed(() => props.aiAvailable && props.meeting.can_edit &&
 </script>
 
 <template>
-  <UCard :ui="{ body: 'p-0 sm:p-0' }">
+  <UCard :ui="{ body: collapsed ? 'hidden' : 'p-0 sm:p-0', footer: collapsed ? 'hidden' : '' }">
     <template #header>
       <div class="flex items-center gap-2">
-        <h2 class="font-semibold flex-1">
-          Tasks
-        </h2>
+        <MeetingsPanelTitle
+          v-model:collapsed="collapsed"
+          title="Tasks"
+        />
         <UButton
           v-if="canSuggest"
           icon="i-lucide-sparkles"

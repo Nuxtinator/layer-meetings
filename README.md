@@ -27,7 +27,13 @@ stored; labels live in [app/utils/meetings-format.ts](app/utils/meetings-format.
   Search reaches notes, transcripts and your own notes; each result shows how many
   times the term appears and can sort by that. Tags filter the list: show meetings
   with any of the chosen tags, or hide those with a tag.
-- `/meetings/:id` has Notes, Transcript and Files tabs beside Tasks, Participants and My notes. The title, summary and date edit in place.
+- `/meetings/:id` is made for running a meeting from the notes: the page fits the window, with a
+  one-line header (title, date, location, tags, the Notes, Transcript and Files tabs, and the actions
+  menu), the summary on one line below it, and the notes beside Participants (with who can see the
+  meeting), Tasks and My notes. The title, date and summary edit in place; clicking the summary opens
+  all of it for editing. Each of the three side cards folds to its header; what each person folds is
+  kept in their browser for every meeting. On narrower screens the side cards slide in from the
+  right from a header button, so they're reachable without scrolling past the notes.
 - The meetings sidebar's **My tasks** opens the views layer's built-in "My tasks" view.
 
 **Meeting notes** is one shared document per meeting that everyone who can

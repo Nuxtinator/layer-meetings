@@ -3,6 +3,7 @@
 import type { EditorToolbarItem } from '@nuxt/ui'
 import type { MeetingDetail } from '../../utils/meetings-types'
 import { useMeetingsApi } from '../../composables/useMeetingsApi'
+import { useMeetingsPanelCollapsed } from '../../composables/useMeetingsPanelCollapsed'
 
 const props = defineProps<{
   meeting: MeetingDetail
@@ -10,6 +11,7 @@ const props = defineProps<{
 }>()
 
 const api = useMeetingsApi()
+const collapsed = useMeetingsPanelCollapsed('my-notes')
 
 const body = ref(props.meeting.my_note?.body_md ?? '')
 const savedBody = ref(body.value)
@@ -92,12 +94,13 @@ async function summarize() {
 </script>
 
 <template>
-  <UCard :ui="{ body: 'p-0 sm:p-0' }">
+  <UCard :ui="{ body: collapsed ? 'hidden' : 'p-0 sm:p-0', footer: collapsed ? 'hidden' : '' }">
     <template #header>
       <div class="flex items-center gap-3 flex-wrap">
-        <h2 class="font-semibold flex-1">
-          My notes
-        </h2>
+        <MeetingsPanelTitle
+          v-model:collapsed="collapsed"
+          title="My notes"
+        />
         <span class="text-xs text-(--ui-text-muted)">{{ status }}</span>
         <UButton
           v-if="canSummarize"

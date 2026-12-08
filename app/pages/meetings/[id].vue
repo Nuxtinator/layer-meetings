@@ -1,8 +1,10 @@
 <script setup lang="ts">
-// One meeting: details across the top, then notes / transcript / files in
-// tabs beside the tasks, participants and my notes.
+// One meeting, laid out for running it from the notes: the page fits the
+// window, with a one-line header, the notes / transcript / files tabs taking
+// most of it, and participants, tasks and my notes beside them. Only the tab
+// content and the side panel scroll.
 import type { MeetingDetail, MeetingsUser } from '../../utils/meetings-types'
-import { MEETINGS_MAX_SUMMARY_CHARS, MEETINGS_VISIBILITY_OPTIONS, formatMeetingDay, fromLocalInput, toLocalInput } from '../../utils/meetings-format'
+import { MEETINGS_MAX_SUMMARY_CHARS, formatMeetingDay, fromLocalInput, toLocalInput } from '../../utils/meetings-format'
 import { useMeetingsAiAvailable, useMeetingsApi } from '../../composables/useMeetingsApi'
 
 definePageMeta({
@@ -46,8 +48,6 @@ async function loadAll() {
 
 onMounted(loadAll)
 
-const visibility = computed(() => MEETINGS_VISIBILITY_OPTIONS.find(o => o.value === meeting.value?.visibility))
-
 // The selected tab lives in the query so a link can open a tab directly.
 const tabs = computed(() => [
   { label: 'Notes', value: 'notes', icon: 'i-lucide-notebook-pen' },
@@ -58,6 +58,18 @@ const tab = computed({
   get: () => (['notes', 'transcript', 'files'].includes(route.query.tab as string) ? route.query.tab as string : 'notes'),
   set: (v: string) => { router.replace({ query: { ...route.query, tab: v === 'notes' ? undefined : v } }) }
 })
+
+// The summary shows on one line. Clicking it opens the whole of it for editing,
+// or, for those who can't edit, just shows the whole of it.
+const summaryExpanded = ref(false)
+
+// Below lg, participants, tasks and my notes open from a header button instead of sitting under the notes.
+const sidePanelOpen = ref(false)
+
+function caretToEnd(e: FocusEvent) {
+  const el = e.target as HTMLTextAreaElement
+  el.setSelectionRange(el.value.length, el.value.length)
+}
 
 // Title, summary and date edit in place: click to edit, Enter or leaving the
 // field saves, Escape cancels.
@@ -159,7 +171,8 @@ async function confirmDelete() {
 </script>
 
 <template>
-  <div class="max-w-6xl mx-auto space-y-4">
+  <!-- Pulls into half of the layout's padding and, on wide screens, fills the window below its top bar. -->
+  <div class="flex flex-col gap-3 lg:h-[calc(100dvh-57px-2rem)] -mx-2 -my-3 sm:-mx-3 lg:-mx-4 lg:-my-4">
     <UButton
       v-if="loading || notFound || !meeting"
       to="/meetings"
@@ -187,27 +200,24 @@ async function confirmDelete() {
     />
 
     <template v-else>
-      <div class="flex items-center gap-3">
-        <UButton
-          to="/meetings"
-          icon="i-lucide-arrow-left"
-          variant="link"
-          color="neutral"
-          size="sm"
-          class="px-0 shrink-0"
-          aria-label="Back to meetings"
-        >
-          <span class="hidden sm:inline">Meetings</span>
-        </UButton>
-        <div class="flex-1 min-w-0 flex flex-wrap items-baseline gap-x-4 gap-y-1">
+      <div class="shrink-0 space-y-0.5">
+        <div class="flex items-center gap-x-3 gap-y-1 flex-wrap">
+          <UButton
+            to="/meetings"
+            icon="i-lucide-arrow-left"
+            variant="ghost"
+            color="neutral"
+            size="sm"
+            aria-label="Back to meetings"
+          />
+          <!-- Title and date edit in place: click to edit, Enter or leaving the field saves, Escape cancels. -->
           <UInput
             v-if="editing === 'title'"
             v-model="draftTitle"
-            size="xl"
             autofocus
             :loading="savingField"
-            class="w-full"
-            :ui="{ base: 'text-2xl font-semibold' }"
+            class="flex-1 min-w-48"
+            :ui="{ base: 'text-lg font-semibold' }"
             aria-label="Meeting title"
             @keydown.enter.prevent="saveField"
             @keydown.esc="editing = null"
@@ -215,12 +225,12 @@ async function confirmDelete() {
           />
           <h1
             v-else
-            class="text-2xl font-semibold break-words"
+            class="text-lg font-semibold truncate min-w-0 flex"
           >
             <button
               v-if="meeting.can_edit"
               type="button"
-              class="text-left rounded-md -mx-1.5 px-1.5 cursor-text hover:bg-(--ui-bg-elevated)"
+              class="min-w-0 truncate text-left rounded-md -mx-1.5 px-1.5 cursor-text hover:bg-(--ui-bg-elevated)"
               title="Edit title"
               @click="startEditing('title')"
             >
@@ -230,85 +240,112 @@ async function confirmDelete() {
               {{ meeting.title }}
             </template>
           </h1>
-          <div class="flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-(--ui-text-muted)">
-            <span class="inline-flex items-center gap-1.5">
-              <UIcon
-                name="i-lucide-calendar"
-                class="size-4"
-              />
-              <UInput
-                v-if="editing === 'date'"
-                v-model="draftDate"
-                type="datetime-local"
-                size="sm"
-                autofocus
-                :loading="savingField"
-                aria-label="Meeting date and time"
-                @keydown.enter.prevent="saveField"
-                @keydown.esc="editing = null"
-                @blur="saveField"
-              />
-              <button
-                v-else-if="meeting.can_edit"
-                type="button"
-                class="rounded -mx-1 px-1 cursor-text hover:bg-(--ui-bg-elevated) hover:text-(--ui-text)"
-                title="Edit date and time"
-                @click="startEditing('date')"
-              >
-                {{ formatMeetingDay(meeting.starts_at) }}
-              </button>
-              <template v-else>
-                {{ formatMeetingDay(meeting.starts_at) }}
-              </template>
-            </span>
-            <span
-              v-if="meeting.location"
-              class="inline-flex items-center gap-1.5 min-w-0"
-            >
-              <UIcon
-                name="i-lucide-map-pin"
-                class="size-4 shrink-0"
-              />
-              <span class="truncate">{{ meeting.location }}</span>
-            </span>
-            <span
-              v-if="visibility"
-              class="inline-flex items-center gap-1.5"
-            >
-              <UIcon
-                :name="visibility.icon"
-                class="size-4"
-              />
-              {{ visibility.short }}
-            </span>
-            <span
-              v-if="meeting.tags.length"
-              class="inline-flex flex-wrap items-center gap-1"
-            >
-              <UIcon
-                name="i-lucide-tag"
-                class="size-4"
-              />
-              <UBadge
-                v-for="t in meeting.tags"
-                :key="t"
-                color="neutral"
-                variant="soft"
-                size="sm"
-              >
-                {{ t }}
-              </UBadge>
-            </span>
-          </div>
           <UInput
-            v-if="editing === 'summary'"
+            v-if="editing === 'date'"
+            v-model="draftDate"
+            type="datetime-local"
+            size="sm"
+            autofocus
+            :loading="savingField"
+            aria-label="Meeting date and time"
+            @keydown.enter.prevent="saveField"
+            @keydown.esc="editing = null"
+            @blur="saveField"
+          />
+          <button
+            v-else-if="meeting.can_edit"
+            type="button"
+            class="hidden md:inline whitespace-nowrap text-sm text-(--ui-text-muted) rounded -mx-1 px-1 cursor-text hover:bg-(--ui-bg-elevated) hover:text-(--ui-text)"
+            title="Edit date and time"
+            @click="startEditing('date')"
+          >
+            {{ formatMeetingDay(meeting.starts_at) }}
+          </button>
+          <span
+            v-else
+            class="hidden md:inline text-sm text-(--ui-text-muted) whitespace-nowrap"
+          >
+            {{ formatMeetingDay(meeting.starts_at) }}
+          </span>
+          <span
+            v-if="meeting.location"
+            class="hidden md:inline-flex items-center gap-1.5 min-w-0 max-w-64 text-sm text-(--ui-text-muted)"
+            :title="meeting.location"
+          >
+            <UIcon
+              name="i-lucide-map-pin"
+              class="size-4 shrink-0"
+            />
+            <span class="truncate">{{ meeting.location }}</span>
+          </span>
+          <span
+            v-if="meeting.tags.length"
+            class="hidden md:inline-flex flex-wrap items-center gap-1"
+          >
+            <UIcon
+              name="i-lucide-tag"
+              class="size-4 text-(--ui-text-muted)"
+            />
+            <UBadge
+              v-for="t in meeting.tags"
+              :key="t"
+              color="neutral"
+              variant="soft"
+              size="sm"
+            >
+              {{ t }}
+            </UBadge>
+          </span>
+          <UTabs
+            v-model="tab"
+            :items="tabs"
+            :content="false"
+            variant="link"
+            size="sm"
+            class="ms-auto"
+          />
+          <UButton
+            icon="i-lucide-panel-right-open"
+            variant="soft"
+            color="neutral"
+            size="sm"
+            class="lg:hidden"
+            aria-label="Participants, tasks and my notes"
+            :aria-expanded="sidePanelOpen"
+            @click="sidePanelOpen = true"
+          >
+            <span class="hidden sm:inline">Tasks and people</span>
+          </UButton>
+          <UDropdownMenu
+            v-if="menuItems.length"
+            :items="menuItems"
+          >
+            <UButton
+              icon="i-lucide-ellipsis"
+              variant="ghost"
+              color="neutral"
+              size="sm"
+              aria-label="Meeting actions"
+            />
+          </UDropdownMenu>
+        </div>
+
+        <div
+          v-if="editing === 'summary'"
+          class="ps-11 lg:me-[23rem]"
+        >
+          <UTextarea
             v-model="draftSummary"
             autofocus
+            autoresize
+            :rows="1"
             :maxlength="MEETINGS_MAX_SUMMARY_CHARS"
             :loading="savingField"
             placeholder="One line on what this meeting covered"
+            size="sm"
             class="w-full"
             aria-label="Meeting summary"
+            @focus="caretToEnd"
             @keydown.enter.prevent="saveField"
             @keydown.esc="editing = null"
             @blur="saveField"
@@ -330,71 +367,53 @@ async function confirmDelete() {
                 />
               </UTooltip>
             </template>
-          </UInput>
-          <div
-            v-else-if="meeting.summary || meeting.can_edit"
-            class="w-full flex items-center gap-1 min-w-0"
-          >
-            <button
-              v-if="meeting.can_edit"
-              type="button"
-              class="text-left rounded -mx-1 px-1 cursor-text hover:bg-(--ui-bg-elevated)"
-              :class="meeting.summary ? 'text-(--ui-text-toned)' : 'text-(--ui-text-dimmed)'"
-              title="Edit summary"
-              @click="startEditing('summary')"
-            >
-              {{ meeting.summary || 'Add a one-line summary' }}
-            </button>
-            <p
-              v-else
-              class="text-(--ui-text-toned)"
-            >
-              {{ meeting.summary }}
-            </p>
-            <UTooltip
-              v-if="meeting.can_edit && summaryLineAi"
-              text="Draft from the meeting notes and transcript"
-            >
-              <UButton
-                icon="i-lucide-sparkles"
-                :label="meeting.summary ? undefined : 'Write with AI'"
-                variant="ghost"
-                color="neutral"
-                size="xs"
-                aria-label="Draft the summary with AI"
-                :loading="draftingSummary"
-                @click="draftSummaryWithAi"
-              />
-            </UTooltip>
-          </div>
+          </UTextarea>
         </div>
-        <UDropdownMenu
-          v-if="menuItems.length"
-          :items="menuItems"
+        <div
+          v-else-if="meeting.summary || meeting.can_edit"
+          class="flex items-start gap-1 min-w-0 ps-11 lg:me-[23rem] text-sm"
         >
-          <UButton
-            icon="i-lucide-ellipsis"
-            variant="ghost"
-            color="neutral"
-            aria-label="Meeting actions"
-          />
-        </UDropdownMenu>
+          <button
+            v-if="meeting.can_edit"
+            type="button"
+            class="min-w-0 truncate text-left rounded -mx-1 px-1 cursor-text hover:bg-(--ui-bg-elevated)"
+            :class="meeting.summary ? 'text-(--ui-text-toned)' : 'text-(--ui-text-dimmed)'"
+            title="Edit summary"
+            @click="startEditing('summary')"
+          >
+            {{ meeting.summary || 'Add a one-line summary' }}
+          </button>
+          <button
+            v-else
+            type="button"
+            class="min-w-0 text-left rounded -mx-1 px-1 text-(--ui-text-toned) hover:bg-(--ui-bg-elevated)"
+            :class="summaryExpanded ? 'break-words' : 'truncate'"
+            :aria-expanded="summaryExpanded"
+            :title="summaryExpanded ? undefined : meeting.summary ?? undefined"
+            @click="summaryExpanded = !summaryExpanded"
+          >
+            {{ meeting.summary }}
+          </button>
+          <UTooltip
+            v-if="meeting.can_edit && summaryLineAi"
+            text="Draft from the meeting notes and transcript"
+          >
+            <UButton
+              icon="i-lucide-sparkles"
+              :label="meeting.summary ? undefined : 'Write with AI'"
+              variant="ghost"
+              color="neutral"
+              size="xs"
+              aria-label="Draft the summary with AI"
+              :loading="draftingSummary"
+              @click="draftSummaryWithAi"
+            />
+          </UTooltip>
+        </div>
       </div>
 
-      <div class="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_22rem] gap-4 items-start">
-        <UTabs
-          v-model="tab"
-          :items="tabs"
-          :content="false"
-          variant="link"
-          class="w-full min-w-0"
-        />
-
-        <!-- Notes and transcript scroll inside themselves, so they stay in view while a taller sidebar scrolls. -->
-        <div
-          class="min-w-0 lg:col-start-1 lg:row-start-2"
-          :class="tab === 'files' ? '' : 'lg:sticky lg:top-[calc(57px+1rem)]'"
-        >
+      <div class="flex flex-col lg:flex-row gap-4 lg:flex-1 lg:min-h-0">
+        <div class="min-w-0 lg:flex-1 lg:min-h-0 lg:overflow-y-auto">
           <MeetingsTeamNotes
             v-if="tab === 'notes'"
             :meeting-id="meeting.id"
@@ -411,16 +430,38 @@ async function confirmDelete() {
           />
         </div>
 
-        <div class="space-y-4 lg:col-start-2 lg:row-start-2">
+        <!-- Below lg the side cards slide in over the page. It is the same element restyled, so the cards stay mounted and keep unsaved private notes. -->
+        <div
+          class="lg:hidden fixed inset-0 z-40 bg-(--ui-bg-inverted)/40 transition-opacity duration-200"
+          :class="sidePanelOpen ? 'opacity-100' : 'opacity-0 pointer-events-none'"
+          aria-hidden="true"
+          @click="sidePanelOpen = false"
+        />
+        <div
+          class="space-y-4 lg:w-[22rem] lg:shrink-0 lg:min-h-0 lg:overflow-y-auto max-lg:fixed max-lg:inset-y-0 max-lg:right-0 max-lg:z-50 max-lg:w-[min(24rem,92vw)] max-lg:overflow-y-auto max-lg:overscroll-contain max-lg:bg-(--ui-bg) max-lg:p-3 max-lg:shadow-xl max-lg:transition-[translate,visibility] max-lg:duration-200"
+          :class="sidePanelOpen ? '' : 'max-lg:translate-x-full max-lg:invisible'"
+          @keydown.esc="sidePanelOpen = false"
+        >
+          <div class="lg:hidden flex items-center justify-between gap-2">
+            <span class="font-semibold">{{ meeting.title }}</span>
+            <UButton
+              icon="i-lucide-x"
+              variant="ghost"
+              color="neutral"
+              size="sm"
+              aria-label="Close"
+              @click="sidePanelOpen = false"
+            />
+          </div>
+          <MeetingsParticipants
+            :meeting="meeting"
+            :users="users"
+            @changed="loadMeeting"
+          />
           <MeetingsTasks
             :meeting="meeting"
             :users="users"
             :ai-available="tasksAi"
-            @changed="loadMeeting"
-          />
-          <MeetingsParticipants
-            :meeting="meeting"
-            :users="users"
             @changed="loadMeeting"
           />
           <MeetingsNotes
