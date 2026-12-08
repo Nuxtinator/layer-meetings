@@ -3,14 +3,14 @@
 // meeting, with each other's cursors. Others who can see the meeting watch
 // it update read-only. The editor matches a card's description: checklists,
 // "@" to mention someone (they're told when the notes save) and "#" to link
-// a card, from the toolbar or the "/" menu.
+// a card, from the toolbar or the "/" menu. Notes can also hold tables, edited
+// from a toolbar that shows while the cursor is in one.
 import type { EditorSuggestionMenuItem, EditorToolbarItem } from '@nuxt/ui'
 import { Extension } from '@tiptap/core'
 import Collaboration from '@tiptap/extension-collaboration'
-import { TaskItem, TaskList } from '@tiptap/extension-list'
 import { yCursorPlugin } from '@tiptap/y-tiptap'
-import { RECORDS_COLOR_MARKS } from '#records/editor'
 import { useMeetingsDocument } from '../../composables/useMeetingsDocument'
+import { meetingsNotesExtensions, meetingsTableHandlers } from '../../utils/meetings-notes-editor'
 
 const props = defineProps<{
   meetingId: string
@@ -20,12 +20,11 @@ const { doc, awareness, status, synced, canEdit, ready, peers, queueSnapshot } =
 
 const historyOpen = ref(false)
 
-const { openHref, openChip, recordSearch, peopleSearch, handlers } = useRecordsRichTextChips({ readonly: () => !canEdit.value })
+const { openHref, openChip, recordSearch, peopleSearch, handlers: chipHandlers } = useRecordsRichTextChips({ readonly: () => !canEdit.value })
+const handlers = { ...chipHandlers, ...meetingsTableHandlers }
 
 const extensions = [
-  TaskList,
-  TaskItem.configure({ nested: true }),
-  ...RECORDS_COLOR_MARKS,
+  ...meetingsNotesExtensions(),
   Collaboration.configure({ document: doc }),
   Extension.create({
     name: 'meetingsCursors',
@@ -55,6 +54,7 @@ const slashItems = [
     { kind: 'heading', level: 3, label: 'Heading 3', icon: 'i-lucide-heading-3' },
     { kind: 'blockquote', label: 'Quote', icon: 'i-lucide-text-quote' },
     { kind: 'codeBlock', label: 'Code block', icon: 'i-lucide-square-code' },
+    { kind: 'table', label: 'Table', icon: 'i-lucide-table' },
     { kind: 'horizontalRule', label: 'Divider', icon: 'i-lucide-minus' }
   ],
   [
@@ -88,7 +88,8 @@ const toolbarItems = [
     { kind: 'bulletList', icon: 'i-lucide-list', ...tip('Bulleted list') },
     { kind: 'orderedList', icon: 'i-lucide-list-ordered', ...tip('Numbered list') },
     { kind: 'taskList', icon: 'i-lucide-list-checks', ...tip('Checklist') },
-    { kind: 'blockquote', icon: 'i-lucide-text-quote', ...tip('Quote') }
+    { kind: 'blockquote', icon: 'i-lucide-text-quote', ...tip('Quote') },
+    { kind: 'table', icon: 'i-lucide-table', ...tip('Table') }
   ],
   [
     { slot: 'link' },
@@ -96,6 +97,29 @@ const toolbarItems = [
     { kind: 'recordLink', icon: 'i-lucide-hash', ...tip('Link a card (#)') }
   ]
 ] as EditorToolbarItem[][]
+
+const tableToolbarItems = [
+  [
+    { kind: 'tableRowAbove', icon: 'i-lucide-between-horizontal-end', ...tip('Add row above') },
+    { kind: 'tableRowBelow', icon: 'i-lucide-between-horizontal-start', ...tip('Add row below') },
+    { kind: 'tableColumnLeft', icon: 'i-lucide-between-vertical-end', ...tip('Add column left') },
+    { kind: 'tableColumnRight', icon: 'i-lucide-between-vertical-start', ...tip('Add column right') }
+  ],
+  [
+    { kind: 'tableDeleteRow', icon: 'i-lucide-rows-3', color: 'error', ...tip('Delete row') },
+    { kind: 'tableDeleteColumn', icon: 'i-lucide-columns-3', color: 'error', ...tip('Delete column') },
+    { kind: 'tableDelete', icon: 'i-lucide-trash-2', color: 'error', ...tip('Delete table') }
+  ]
+] as EditorToolbarItem[][]
+const showTableToolbar = ({ editor }: { editor: { isEditable: boolean, isActive: (name: string) => boolean } }) =>
+  editor.isEditable && editor.isActive('table')
+
+// The table toolbar sits above the whole table rather than over the cell being edited.
+function tableAnchor(editor: { view: { domAtPos: (pos: number) => { node: Node } }, state: { selection: { from: number } } }) {
+  const { node } = editor.view.domAtPos(editor.state.selection.from)
+  const table = (node instanceof Element ? node : node.parentElement)?.closest('table')
+  return table ? { getBoundingClientRect: () => table.getBoundingClientRect(), getClientRects: () => table.getClientRects() } : null
+}
 
 const statusLabel = computed(() => {
   if (status.value === 'connected') return synced.value ? 'Live' : 'Syncing…'
@@ -183,7 +207,7 @@ function onMarkdown(value: unknown) {
       :handlers="handlers"
       :editor-props="editorProps"
       placeholder="Shared notes for everyone in the meeting, or type / for headings, lists and more…"
-      class="flex-1 min-h-0 flex flex-col meetings-team-notes records-rich-text"
+      class="flex-1 min-h-0 flex flex-col meetings-team-notes meetings-notes-body records-rich-text"
       :ui="{ content: 'min-h-0 overflow-y-auto', base: 'px-4 py-3 sm:px-6 min-h-full' }"
       @update:model-value="onMarkdown"
     >
@@ -200,6 +224,15 @@ function onMarkdown(value: unknown) {
           <RecordsFieldsRichTextColorPopover :editor="editor" />
         </template>
       </UEditorToolbar>
+      <UEditorToolbar
+        v-if="canEdit"
+        :editor="editor"
+        :items="tableToolbarItems"
+        layout="bubble"
+        plugin-key="tableMenu"
+        :should-show="showTableToolbar"
+        :get-referenced-virtual-element="() => tableAnchor(editor)"
+      />
       <template v-if="canEdit">
         <UEditorSuggestionMenu
           :editor="editor"
@@ -234,6 +267,35 @@ function onMarkdown(value: unknown) {
 </template>
 
 <style>
+.meetings-notes-body .tableWrapper {
+  overflow-x: auto;
+}
+.meetings-notes-body table {
+  border-collapse: collapse;
+  table-layout: fixed;
+  width: 100%;
+}
+.meetings-notes-body :is(th, td) {
+  border: 1px solid var(--ui-border-accented);
+  padding: 0.375rem 0.625rem;
+  vertical-align: top;
+  position: relative;
+}
+.meetings-notes-body th {
+  background: var(--ui-bg-elevated);
+  font-weight: 600;
+  text-align: start;
+}
+.meetings-notes-body :is(th, td) > * {
+  margin: 0;
+}
+.meetings-notes-body .selectedCell::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: color-mix(in oklab, var(--ui-primary) 15%, transparent);
+  pointer-events: none;
+}
 .meetings-team-notes .ProseMirror-yjs-cursor {
   position: relative;
   margin-left: -1px;

@@ -1,12 +1,13 @@
 // Converts between Markdown and a meeting's shared-notes Yjs fragment with the
 // same Tiptap schema the notes editor (Nuxt UI's UEditor) builds, so text
 // written on the server opens in the editor as if it had been typed there.
-import { getSchema, type JSONContent } from '@tiptap/core'
+import { Extension, getSchema, type JSONContent } from '@tiptap/core'
 import type { Schema } from '@tiptap/pm/model'
 import StarterKit from '@tiptap/starter-kit'
 import Code from '@tiptap/extension-code'
 import { TaskItem, TaskList } from '@tiptap/extension-list'
 import Mention from '@tiptap/extension-mention'
+import { TableKit } from '@tiptap/extension-table'
 import { MarkdownManager } from '@tiptap/markdown'
 import { prosemirrorJSONToYXmlFragment, yXmlFragmentToProseMirrorRootNode } from '@tiptap/y-tiptap'
 import type * as Y from 'yjs'
@@ -17,6 +18,17 @@ export const MEETINGS_DOC_FIELD = 'default'
 
 let editorKit: { schema: Schema, markdown: MarkdownManager } | null = null
 
+// The notes hold no images, so an image keeps its alt text as a link to it.
+const ImageAsLink = Extension.create({
+  name: 'meetingsImageAsLink',
+  markdownTokenName: 'image',
+  parseMarkdown: (token: { href?: string, text?: string }) => ({
+    type: 'text',
+    text: token.text || token.href || '',
+    marks: token.href ? [{ type: 'link', attrs: { href: token.href } }] : []
+  })
+})
+
 function kit() {
   if (!editorKit) {
     const extensions = [
@@ -26,18 +38,33 @@ function kit() {
       TaskList,
       TaskItem.configure({ nested: true }),
       Mention,
+      TableKit,
       ...RECORDS_COLOR_MARKS
     ]
     editorKit = {
       schema: getSchema(extensions),
-      markdown: new MarkdownManager({ extensions, markedOptions: { gfm: true } })
+      markdown: new MarkdownManager({ extensions: [...extensions, ImageAsLink], markedOptions: { gfm: true } })
     }
   }
   return editorKit
 }
 
+// Escaping every punctuation mark makes Markdown read back as exactly its source text.
+const MARKDOWN_PUNCTUATION = /[!-/:-@[-`{-~]/g
+const asPlainText = (raw: string) =>
+  raw.trimEnd().split('\n').map(line => line.trim().replace(MARKDOWN_PUNCTUATION, '\\$&')).join('  \n') + '\n\n'
+
+/**
+ * Parses Markdown into notes blocks. A block the notes have no place for is
+ * kept as its source text, line by line, instead of being dropped.
+ */
 export function meetingsMarkdownToBlocks(markdown: string): JSONContent[] {
-  return kit().markdown.parse(markdown).content ?? []
+  const manager = kit().markdown
+  const tokens = manager.instance.lexer(markdown)
+  const unknown = new Set(tokens.filter(t =>
+    t.type !== 'space' && t.type !== 'def' && t.raw.trim() && !(manager.parse(t.raw).content ?? []).length))
+  const source = unknown.size ? tokens.map(t => unknown.has(t) ? asPlainText(t.raw) : t.raw).join('') : markdown
+  return manager.parse(source).content ?? []
 }
 
 export function meetingsFragmentBlocks(fragment: Y.XmlFragment): JSONContent[] {

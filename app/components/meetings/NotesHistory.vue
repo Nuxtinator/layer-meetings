@@ -4,6 +4,7 @@
 import type { MeetingNotesRevision } from '../../utils/meetings-types'
 import { formatMeetingsMoment } from '../../utils/meetings-format'
 import { useMeetingsApi } from '../../composables/useMeetingsApi'
+import { meetingsNotesExtensions } from '../../utils/meetings-notes-editor'
 
 const props = defineProps<{
   meetingId: string
@@ -25,6 +26,7 @@ const restoring = ref(false)
 
 const selected = computed(() => revisions.value.find(r => r.id === selectedId.value) ?? null)
 const selectedIsCurrent = computed(() => !!selectedId.value && selectedId.value === revisions.value[0]?.id)
+const notesExtensions = meetingsNotesExtensions()
 
 async function loadRevisions() {
   loading.value = true
@@ -160,9 +162,11 @@ async function restore() {
             :key="selectedId ?? ''"
             :model-value="body"
             content-type="markdown"
+            :extensions="notesExtensions"
             :editable="false"
             :image="false"
             :mention="false"
+            class="meetings-notes-body"
             :ui="{ base: 'px-4 py-3 sm:px-6' }"
           />
         </div>
