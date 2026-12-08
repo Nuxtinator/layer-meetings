@@ -11,7 +11,7 @@
 // is found again by that key.
 import { Extension } from '@tiptap/core'
 import type { Node as PMNode } from '@tiptap/pm/model'
-import { Plugin, PluginKey } from '@tiptap/pm/state'
+import { Plugin, PluginKey, TextSelection } from '@tiptap/pm/state'
 import type { EditorState, Transaction } from '@tiptap/pm/state'
 import { Decoration, DecorationSet } from '@tiptap/pm/view'
 import type { EditorView } from '@tiptap/pm/view'
@@ -223,6 +223,15 @@ export const MeetingsFold = Extension.create<MeetingsFoldOptions>({
       },
       props: {
         decorations: state => meetingsFoldKey.getState(state)?.decorations
+      },
+      // Folding a section with the cursor in it leaves the cursor at the end of its heading.
+      appendTransaction(trs, _old, newState) {
+        if (!trs.some(tr => tr.getMeta(meetingsFoldKey))) return null
+        const state = meetingsFoldKey.getState(newState)!
+        const { from, to } = newState.selection
+        const hiding = state.headings.find(h => state.collapsed.has(h.key) && h.from < h.to
+          && to > state.blocks[h.from]!.pos && from < state.blocks[h.to - 1]!.end)
+        return hiding ? newState.tr.setSelection(TextSelection.create(newState.doc, hiding.end - 1)) : null
       },
       view(view) {
         onView?.(view)
