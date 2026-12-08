@@ -6,7 +6,8 @@
 // `meetings.read`; creating a meeting takes `meetings.create`; changing one
 // takes `meetings.read`, and for a private meeting also being its creator, a
 // team member on it, or a meetings admin. A meeting's tasks are records `task` records, so adding them
-// also needs the records task create permission.
+// also needs the records task create permission. Deleting a meeting takes being
+// its creator or a meetings admin.
 import { z } from 'zod'
 import { createError } from 'h3'
 import { sql } from 'kysely'
@@ -27,6 +28,7 @@ import {
   type MeetingsTx
 } from '../server/utils/meetings-helpers'
 import { countMeetingTasks, MEETINGS_TASK_FIELD } from '../server/utils/meetings-tasks'
+import { countMeetingFiles, deleteMeeting } from '../server/utils/meetings-delete'
 import { MEETINGS_MAX_TAG_CHARS, MEETINGS_MAX_TAGS, meetingsTagsInput } from '../server/utils/meetings-tags'
 import { meetingsSummaryInput } from '../server/utils/meetings-summary'
 import { readMeetingsDocument, writeMeetingsDocument } from '../server/utils/meetings-documents'
@@ -332,6 +334,41 @@ export const updateMeetingTool = defineMcpTool({
   }
 })
 
+export const deleteMeetingTool = defineMcpTool({
+  name: 'meetings_delete',
+  title: 'Delete Meeting',
+  description: 'Delete a meeting with its notes, tasks, transcript and files, for everyone. It cannot be undone. Only the meeting\'s creator and meetings admins can delete it. Without confirm: true nothing is deleted: the call says what would be deleted, so you can ask the user, then call again with confirm: true.',
+  appId: 'meetings',
+  scope: 'meetings.read',
+  destructive: true,
+  input: z.object({
+    org: orgInput,
+    meeting_id: meetingIdInput,
+    confirm: z.boolean().optional().describe('Set to true, after the user agreed, to delete the meeting.')
+  }).strict(),
+  handler: async (input, ctx) => {
+    return await run(ctx, input.org, 'meetings.read', async (tx, tenant) => {
+      const { meeting, canDelete } = await requireMeeting(tx, tenant, input.meeting_id)
+      if (!canDelete) throw createError({ statusCode: 403, statusMessage: 'Only the creator and meetings admins can delete this meeting' })
+
+      if (!input.confirm) {
+        const tasks = (await countMeetingTasks(tx, [meeting.id])).get(meeting.id)?.total ?? 0
+        const files = await countMeetingFiles(tx, meeting.id)
+        const taskText = tasks === 0 ? '' : tasks === 1 ? ', its task' : `, its ${tasks} tasks`
+        const fileText = files === 0 ? 'files' : files === 1 ? 'its file' : `its ${files} files`
+        return text(
+          `Not deleted. Deleting "${meeting.title}" deletes its notes${taskText}, transcript and ${fileText} for everyone. Ask the user, then call again with confirm: true.`,
+          { meeting_id: meeting.id, title: meeting.title, deleted: false, tasks, files }
+        )
+      }
+
+      await deleteMeeting(tx, meeting.id)
+      await mcpLog('DELETE', 'meetings', meeting.id, ctx, { title: meeting.title }, tx)
+      return text(`Deleted meeting "${meeting.title}".`, { meeting_id: meeting.id, title: meeting.title, deleted: true })
+    })
+  }
+})
+
 export const addParticipantsTool = defineMcpTool({
   name: 'meetings_add_participants',
   title: 'Add Meeting Participants',
@@ -454,6 +491,7 @@ export const meetingsMcpTools = [
   listPeopleTool,
   createMeetingTool,
   updateMeetingTool,
+  deleteMeetingTool,
   addParticipantsTool,
   writeNotesTool,
   addTasksTool

@@ -140,6 +140,7 @@ registers these tools (via [modules/meetings-mcp.ts](modules/meetings-mcp.ts)):
 | `meetings_list_people` | Org members, for participants and assignees | `meetings.read` |
 | `meetings_create` | A meeting, with summary, team members, guests and transcript | `meetings.create` |
 | `meetings_update` | Title, summary, time, location, visibility or transcript | `meetings.read` |
+| `meetings_delete` | Deletes a meeting with its notes, tasks and files; creator or meetings admin, and only with `confirm: true` | `meetings.read` |
 | `meetings_add_participants` | Team members and guests | `meetings.read` |
 | `meetings_write_notes` | Appends Markdown to the shared meeting notes, or replaces them | `meetings.read` |
 | `meetings_add_tasks` | Tasks linked to the meeting, with assignee and due date | `meetings.read` |
