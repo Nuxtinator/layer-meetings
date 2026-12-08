@@ -162,36 +162,40 @@ export interface MeetingTaskParent {
 
 /**
  * Per task of the meeting: the nearest record above it that isn't a task (a
- * subtask's deliverable, not its parent task). Records the caller can't open
- * are left out.
+ * subtask's deliverable, not its parent task); which tasks sit directly under
+ * another task; and which sit under nothing. Records the caller can't open are
+ * left out of `parents`.
  */
-export async function meetingTaskParents(tx: MeetingsTx, ctx: TenantContext, meetingId: string): Promise<Map<string, MeetingTaskParent>> {
-  const out = new Map<string, MeetingTaskParent>()
-  const tasks = await tx
+export async function meetingTaskParents(tx: MeetingsTx, ctx: TenantContext, meetingId: string): Promise<{ parents: Map<string, MeetingTaskParent>, subtasks: string[], unplaced: string[] }> {
+  const parents = new Map<string, MeetingTaskParent>()
+  const all = await tx
     .selectFrom('records_entries')
     .select(['id', 'ancestor_ids'])
     .where('record_type', '=', 'task')
     .where(taskMeetingId, '=', meetingId)
-    .where(sql<SqlBool>`cardinality(records_entries.ancestor_ids) > 0`)
     .execute()
+  const unplaced = all.filter(t => t.ancestor_ids.length === 0).map(t => t.id)
+  const tasks = all.filter(t => t.ancestor_ids.length > 0)
   const ancestorIds = [...new Set(tasks.flatMap(t => t.ancestor_ids))]
-  if (ancestorIds.length === 0) return out
+  if (ancestorIds.length === 0) return { parents, subtasks: [], unplaced }
 
   const ancestorTypes = new Map((await tx
     .selectFrom('records_entries')
     .select(['id', 'record_type'])
     .where('id', 'in', ancestorIds)
     .execute()).map(r => [r.id, r.record_type]))
+  const isTask = (id: string) => (ancestorTypes.get(id) ?? 'task') === 'task'
+  const subtasks = tasks.filter(t => isTask(t.ancestor_ids.at(-1)!)).map(t => t.id)
   const nearest = new Map<string, string>()
   for (const t of tasks) {
-    const id = t.ancestor_ids.findLast(a => (ancestorTypes.get(a) ?? 'task') !== 'task')
+    const id = t.ancestor_ids.findLast(a => !isTask(a))
     if (id) nearest.set(t.id, id)
   }
 
   const named = new Map((await recordsNamesOf(tx, ctx, [...new Set(nearest.values())])).map(r => [r.id, r]))
   for (const [taskId, parentId] of nearest) {
     const parent = named.get(parentId)
-    if (parent) out.set(taskId, parent)
+    if (parent) parents.set(taskId, parent)
   }
-  return out
+  return { parents, subtasks, unplaced }
 }

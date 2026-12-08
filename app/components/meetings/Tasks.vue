@@ -1,7 +1,8 @@
 <script setup lang="ts">
 // The meeting's tasks: task records (records layer) whose `meeting` field
 // points at it, listed with quick add, inline edit, a done checkbox, the
-// deliverable each one is part of, and AI suggestions from the transcript.
+// deliverable each one is part of (or a flag when it has none, with a picker
+// to put it under one), and AI suggestions from the transcript.
 import type { MeetingDetail, MeetingsUser } from '../../utils/meetings-types'
 import { formatDueDate, isOverdue } from '../../utils/meetings-format'
 import { useMeetingsApi } from '../../composables/useMeetingsApi'
@@ -38,6 +39,17 @@ interface Task {
   due_date: string | null
   done: boolean
   parent: TaskParent | null
+  /** Sits under another task, so its deliverable is that task's. */
+  subtask: boolean
+  /** Sits under no record at all. */
+  unplaced: boolean
+}
+
+/** A parent field on tasks naming a record of another type (a deliverable). */
+interface ParentField {
+  key: string
+  label: string
+  target: string
 }
 
 const api = useMeetingsApi()
@@ -62,9 +74,13 @@ const knownUsers = computed(() => {
 const closedStatuses = ref<string[]>(['done'])
 const doneStatus = ref('done')
 const openStatus = ref('open')
+const parentFields = ref<ParentField[]>([])
 
-async function loadStatuses() {
+async function loadTaskFields() {
   const res = await api.call(() => recordsTypes.getFields('task'))
+  parentFields.value = (res?.fields ?? [])
+    .filter(f => f.hierarchy === 'parent' && !!f.target && f.target !== 'task' && !f.hidden && !f.orphan)
+    .map(f => ({ key: f.key, label: f.label, target: f.target! }))
   const status = res?.fields.find(f => f.column === 'status')
   if (!status?.options) return
   const entries = Object.entries(status.options)
@@ -83,7 +99,7 @@ async function loadTasks() {
     api.call(() => $fetch<{ items: TaskRow[] }>('/api/records/entries/task', {
       query: { filters: JSON.stringify({ meeting: props.meeting.id }), sort: 'created_at', dir: 'asc', limit: 100 }
     })),
-    api.call(() => $fetch<{ parents: Record<string, TaskParent> }>(`/api/meetings/meetings/${props.meeting.id}/task-parents`))
+    api.call(() => $fetch<{ parents: Record<string, TaskParent>, subtasks: string[], unplaced: string[] }>(`/api/meetings/meetings/${props.meeting.id}/task-parents`))
   ])
   if (!res) return
   tasks.value = res.items.map((r) => {
@@ -95,7 +111,9 @@ async function loadTasks() {
       assignee: assigneeId ? knownUsers.value.get(assigneeId) ?? null : null,
       due_date: typeof due === 'string' && due ? due.slice(0, 10) : null,
       done: !!r.status && closedStatuses.value.includes(r.status),
-      parent: parents?.parents[r.id] ?? null
+      parent: parents?.parents[r.id] ?? null,
+      subtask: !!parents?.subtasks.includes(r.id),
+      unplaced: !!parents?.unplaced.includes(r.id)
     }
   })
 }
@@ -106,7 +124,7 @@ function parentType(parent: TaskParent) {
 
 onMounted(async () => {
   void recordsTypes.ensureTypes().catch(() => {})
-  await loadStatuses()
+  await loadTaskFields()
   await loadTasks()
 })
 watch(() => props.meeting.id, loadTasks)
@@ -179,11 +197,27 @@ async function saveEdit(task: Task) {
 }
 
 function menuFor(task: Task) {
+  const moves = task.subtask
+    ? []
+    : parentFields.value.map(field => ({ label: `Move to ${field.label.toLowerCase()}…`, icon: 'i-lucide-package', onSelect: () => startMove(task, field) }))
   return [[
     { label: 'Open', icon: 'i-lucide-external-link', to: typePath('task', task.id) },
     { label: 'Edit', icon: 'i-lucide-pencil', onSelect: () => startEdit(task) },
+    ...moves,
     { label: 'Delete', icon: 'i-lucide-trash-2', color: 'error' as const, onSelect: () => remove(task) }
   ]]
+}
+
+// ---- deliverable ----
+// Top-level tasks that sit under nothing are flagged with "No <deliverable>".
+const missingParentLabel = computed(() => `No ${parentFields.value.map(f => f.label.toLowerCase()).join(' or ')}`)
+
+const moveOpen = ref(false)
+const moving = ref<{ task: Task, field: ParentField } | null>(null)
+
+function startMove(task: Task, field: ParentField) {
+  moving.value = { task, field }
+  moveOpen.value = true
 }
 
 // ---- AI suggestions ----
@@ -292,7 +326,7 @@ const canSuggest = computed(() => props.aiAvailable && props.meeting.can_edit &&
               {{ task.text }}
             </div>
             <div
-              v-if="task.assignee || task.due_date || task.parent"
+              v-if="task.assignee || task.due_date || task.parent || (task.unplaced && parentFields.length)"
               class="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-0.5 text-xs text-(--ui-text-muted)"
             >
               <ULink
@@ -307,6 +341,20 @@ const canSuggest = computed(() => props.aiAvailable && props.meeting.can_edit &&
                 />
                 <span class="truncate">{{ task.parent.name }}</span>
               </ULink>
+              <component
+                :is="meeting.can_edit ? 'button' : 'span'"
+                v-else-if="task.unplaced && parentFields.length"
+                :type="meeting.can_edit ? 'button' : undefined"
+                class="inline-flex items-center gap-1 italic text-(--ui-text-dimmed)"
+                :class="meeting.can_edit ? 'hover:text-(--ui-text-highlighted)' : ''"
+                @click="meeting.can_edit && startMove(task, parentFields[0]!)"
+              >
+                <UIcon
+                  name="i-lucide-package-x"
+                  class="size-3 shrink-0"
+                />
+                {{ missingParentLabel }}
+              </component>
               <UTooltip
                 v-if="task.assignee"
                 :text="task.assignee.display_name"
@@ -418,6 +466,14 @@ const canSuggest = computed(() => props.aiAvailable && props.meeting.can_edit &&
         </div>
       </form>
     </template>
+
+    <MeetingsTaskParentModal
+      v-model:open="moveOpen"
+      :task="moving?.task ?? null"
+      :field="moving?.field ?? null"
+      :current-id="moving && moving.task.parent?.typeKey === moving.field.target ? moving.task.parent.id : null"
+      @saved="afterWrite"
+    />
 
     <MeetingsTaskSuggestModal
       v-if="canSuggest"
