@@ -49,6 +49,18 @@ read the versions; those who can edit it can restore one, which changes the
 notes live for everyone. Notes written before version history existed become
 the first version the next time someone edits them.
 
+**Headings fold**, like collapsible headings in Google Docs: the arrow
+beside a heading hides what sits under it, up to the next heading of the same
+or a higher level, and a button in the notes header folds the notes to
+their outline (every section with no heading under it folds, so every heading
+still shows) or opens them all again. Folding is a way of viewing the notes, not an edit: each
+person's folded headings are kept in their own browser (localStorage, per
+meeting), so nobody folds a section for anyone else. A heading is known by
+its level and text, so a folded heading stays folded when someone else edits
+the notes, and through a rename made in the same browser. A cursor that
+lands in folded text unfolds it. Agents make a collapsible section by writing
+a heading; `<details>` and other HTML stay plain text.
+
 **Tasks** lists the meeting's task records (those whose `meeting` field
 points at it) through the records API: add, edit, tick done (the task's
 first closed status) and delete in place, with a link to each task's record

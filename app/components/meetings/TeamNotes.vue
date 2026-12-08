@@ -4,12 +4,15 @@
 // it update read-only. The editor matches a card's description: checklists,
 // "@" to mention someone (they're told when the notes save) and "#" to link
 // a card, from the toolbar or the "/" menu. Notes can also hold tables, edited
-// from a toolbar that shows while the cursor is in one.
+// from a toolbar that shows while the cursor is in one. Headings fold like
+// Google Docs' collapsible headings; what each person folds stays in their own browser.
 import type { EditorSuggestionMenuItem, EditorToolbarItem } from '@nuxt/ui'
 import { Extension } from '@tiptap/core'
 import Collaboration from '@tiptap/extension-collaboration'
 import { yCursorPlugin } from '@tiptap/y-tiptap'
+import type { EditorView } from '@tiptap/pm/view'
 import { useMeetingsDocument } from '../../composables/useMeetingsDocument'
+import { MeetingsFold, setAllMeetingsFolds } from '../../utils/meetings-fold'
 import { meetingsNotesExtensions, meetingsTableHandlers } from '../../utils/meetings-notes-editor'
 
 const props = defineProps<{
@@ -23,12 +26,26 @@ const historyOpen = ref(false)
 const { openHref, openChip, recordSearch, peopleSearch, handlers: chipHandlers } = useRecordsRichTextChips({ readonly: () => !canEdit.value })
 const handlers = { ...chipHandlers, ...meetingsTableHandlers }
 
+// Folding is this person's view of the notes, never an edit to them.
+const foldView = shallowRef<EditorView | null>(null)
+const folds = ref({ foldable: 0, folded: 0, outlined: false })
+// Once the notes are folded to their outline the button opens everything.
+const allFolded = computed(() => folds.value.folded > 0 && folds.value.outlined)
+function toggleAllFolds() {
+  if (foldView.value) setAllMeetingsFolds(foldView.value, !allFolded.value)
+}
+
 const extensions = [
   ...meetingsNotesExtensions(),
   Collaboration.configure({ document: doc }),
   Extension.create({
     name: 'meetingsCursors',
     addProseMirrorPlugins: () => [yCursorPlugin(awareness)]
+  }),
+  MeetingsFold.configure({
+    storageKey: `meetings-notes-folded:${props.meetingId}`,
+    onChange: (info) => { folds.value = info },
+    onView: (view) => { foldView.value = view }
   })
 ]
 
@@ -176,6 +193,19 @@ function onMarkdown(value: unknown) {
         >
           View only
         </UBadge>
+        <UTooltip
+          v-if="ready && folds.foldable"
+          :text="allFolded ? 'Expand all sections' : 'Collapse all sections'"
+        >
+          <UButton
+            :icon="allFolded ? 'i-lucide-chevrons-up-down' : 'i-lucide-chevrons-down-up'"
+            variant="ghost"
+            color="neutral"
+            size="xs"
+            :aria-label="allFolded ? 'Expand all sections' : 'Collapse all sections'"
+            @click="toggleAllFolds"
+          />
+        </UTooltip>
         <UTooltip text="Version history">
           <UButton
             icon="i-lucide-history"
@@ -186,7 +216,7 @@ function onMarkdown(value: unknown) {
             @click="historyOpen = true"
           />
         </UTooltip>
-        <InfoTip text="Everyone who can edit this meeting writes here together and sees each other's changes as they type. Earlier versions are in the version history." />
+        <InfoTip text="Everyone who can edit this meeting writes here together and sees each other's changes as they type. Click the arrow beside a heading to fold what's under it; that only changes what you see. Earlier versions are in the version history." />
       </div>
     </template>
 
@@ -208,7 +238,7 @@ function onMarkdown(value: unknown) {
       :editor-props="editorProps"
       placeholder="Shared notes for everyone in the meeting, or type / for headings, lists and more…"
       class="flex-1 min-h-0 flex flex-col meetings-team-notes meetings-notes-body records-rich-text"
-      :ui="{ content: 'min-h-0 overflow-y-auto', base: 'px-4 py-3 sm:px-6 min-h-full' }"
+      :ui="{ content: 'min-h-0 overflow-y-auto', base: 'pl-7 pr-4 py-3 sm:pl-8 sm:pr-6 min-h-full' }"
       @update:model-value="onMarkdown"
     >
       <UEditorToolbar
@@ -295,6 +325,48 @@ function onMarkdown(value: unknown) {
   inset: 0;
   background: color-mix(in oklab, var(--ui-primary) 15%, transparent);
   pointer-events: none;
+}
+.meetings-team-notes .meetings-fold-heading {
+  position: relative;
+}
+.meetings-team-notes .meetings-fold-toggle {
+  position: absolute;
+  left: -1.5rem;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.25rem;
+  height: 1.25rem;
+  border-radius: 0.25rem;
+  color: var(--ui-text-muted);
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity 0.1s, background-color 0.1s;
+}
+.meetings-team-notes .meetings-fold-toggle svg {
+  transition: transform 0.15s;
+}
+.meetings-team-notes .meetings-fold-heading:hover .meetings-fold-toggle,
+.meetings-team-notes .meetings-fold-toggle:focus-visible,
+.meetings-team-notes .is-folded .meetings-fold-toggle {
+  opacity: 1;
+}
+.meetings-team-notes .meetings-fold-toggle:hover {
+  background-color: var(--ui-bg-elevated);
+  color: var(--ui-text);
+}
+.meetings-team-notes .is-folded .meetings-fold-toggle svg {
+  transform: rotate(-90deg);
+}
+@media (hover: none) {
+  .meetings-team-notes .meetings-fold-toggle {
+    opacity: 1;
+  }
+}
+.meetings-team-notes .meetings-folded {
+  display: none;
 }
 .meetings-team-notes .ProseMirror-yjs-cursor {
   position: relative;
