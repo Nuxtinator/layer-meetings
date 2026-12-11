@@ -11,6 +11,7 @@ import { Extension } from '@tiptap/core'
 import Collaboration from '@tiptap/extension-collaboration'
 import { yCursorPlugin } from '@tiptap/y-tiptap'
 import type { EditorView } from '@tiptap/pm/view'
+import type { MeetingsNotesLinkTarget } from './NotesLinkPopover.vue'
 import { useMeetingsDocument } from '../../composables/useMeetingsDocument'
 import { MeetingsFold, setAllMeetingsFolds } from '../../utils/meetings-fold'
 import { meetingsNotesExtensions, meetingsTableHandlers } from '../../utils/meetings-notes-editor'
@@ -23,7 +24,7 @@ const { doc, awareness, status, synced, canEdit, ready, peers, queueSnapshot } =
 
 const historyOpen = ref(false)
 
-const { openHref, openChip, recordSearch, peopleSearch, handlers: chipHandlers } = useRecordsRichTextChips({ readonly: () => !canEdit.value })
+const { openHref, recordSearch, peopleSearch, handlers: chipHandlers } = useRecordsRichTextChips({ readonly: () => !canEdit.value })
 const handlers = { ...chipHandlers, ...meetingsTableHandlers }
 
 // Folding is this person's view of the notes, never an edit to them.
@@ -49,17 +50,40 @@ const extensions = [
   })
 ]
 
-// Links and "#" chips open on click, in view-only notes too.
+// A click on a "#" chip or a link shows what it points at in a small card
+// with Open, as Google Docs does (in view-only notes too); Cmd/Ctrl-click
+// opens it in a new tab straight away. Read from the clicked element, so it
+// doesn't depend on where the editor places the cursor.
+const typePath = useRecordsTypePath()
+const linkTarget = shallowRef<MeetingsNotesLinkTarget | null>(null)
 const editorProps = {
-  handleClickOn(_view: unknown, _pos: number, node: { type: { name: string }, attrs: Record<string, unknown> }, _nodePos: number, event: MouseEvent) {
-    return openChip(node, event)
-  },
-  handleClick(_view: unknown, _pos: number, event: MouseEvent) {
-    const href = (event.target as HTMLElement | null)?.closest('a')?.getAttribute('href')
-    if (!href) return false
-    event.preventDefault()
-    openHref(href, event)
-    return true
+  handleDOMEvents: {
+    click(_view: unknown, event: MouseEvent) {
+      const el = event.target as HTMLElement | null
+      const chip = el?.closest<HTMLElement>('[data-type="mention"][data-mention-suggestion-char="#"]')
+      const anchor = chip ? null : el?.closest<HTMLAnchorElement>('a[href]')
+      if (!chip && !anchor) return false
+      event.preventDefault()
+      if (event.metaKey || event.ctrlKey) {
+        linkTarget.value = null
+        const [typeKey, id] = chip?.dataset.id?.split('/') ?? []
+        openHref(chip ? `/records/${typeKey}/${id}` : anchor!.getAttribute('href')!, event)
+        return true
+      }
+      if (chip) {
+        const [typeKey, id] = chip.dataset.id?.split('/') ?? []
+        if (!typeKey || !id) return false
+        linkTarget.value = { el: chip, kind: 'record', href: typePath(typeKey, id), label: chip.dataset.label || chip.textContent?.replace(/^#/, '') || '', typeKey }
+      } else {
+        const href = anchor!.getAttribute('href')!
+        linkTarget.value = { el: anchor!, kind: 'link', href, label: anchor!.textContent?.trim() || href }
+      }
+      return true
+    },
+    keydown() {
+      linkTarget.value = null
+      return false
+    }
   }
 }
 
@@ -287,6 +311,11 @@ function onMarkdown(value: unknown) {
         />
       </template>
     </UEditor>
+
+    <MeetingsNotesLinkPopover
+      :target="linkTarget"
+      @close="linkTarget = null"
+    />
 
     <MeetingsNotesHistory
       v-model:open="historyOpen"
