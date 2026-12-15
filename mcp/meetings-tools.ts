@@ -33,6 +33,18 @@ import { MEETINGS_MAX_TAG_CHARS, MEETINGS_MAX_TAGS, meetingsTagsInput } from '..
 import { meetingsSummaryInput } from '../server/utils/meetings-summary'
 import { readMeetingsDocument, writeMeetingsDocument } from '../server/utils/meetings-documents'
 import { MeetingsSectionError } from '../server/utils/meetings-markdown'
+import {
+  createMeetingsThread,
+  listMeetingsThreads,
+  meetingsAnchorQuote,
+  meetingsCommentBodyInput,
+  meetingsThreadOf,
+  replyToMeetingsThread,
+  requireMeetingsComment,
+  setMeetingsThreadResolved
+} from '../server/utils/meetings-comments'
+import { MEETINGS_MAX_QUOTE_CHARS } from '../app/utils/meetings-comment-anchors'
+import type { MeetingCommentThread } from '../app/utils/meetings-types'
 
 const MAX_TRANSCRIPT_CHARS = 2_000_000
 const MAX_NOTES_CHARS = 512 * 1024
@@ -75,6 +87,19 @@ function plain<T>(value: T): Record<string, unknown> {
 
 function text(message: string, structured: Record<string, unknown>) {
   return { content: [{ type: 'text' as const, text: message }], structuredContent: plain(structured) }
+}
+
+// A thread as the MCP shows it: who said what, without anchors or avatars.
+function threadForMcp(t: MeetingCommentThread) {
+  return {
+    id: t.id,
+    quote: t.quote,
+    ...(t.anchor ? { text_removed: t.text_removed } : { on_whole_notes: true }),
+    ...(t.resolved_at ? { resolved_at: t.resolved_at, resolved_by: t.resolved_by?.display_name ?? null } : {}),
+    comments: t.comments.map(c => c.deleted
+      ? { id: c.id, deleted: true }
+      : { id: c.id, author: c.author?.display_name ?? 'Unknown user', body: c.body, created_at: c.created_at, ...(c.edited_at ? { edited: true } : {}) })
+  }
 }
 
 function parseStartsAt(value: string): Date {
@@ -142,14 +167,15 @@ export const listMeetingsTool = defineMcpTool({
 export const getMeetingTool = defineMcpTool({
   name: 'meetings_get',
   title: 'Get Meeting',
-  description: 'Get one meeting: its details, whether you can edit it, its participants (with user ids for assigning tasks), its shared meeting notes as Markdown, and its tasks. The transcript is left out unless include_transcript is true, since it can be long.',
+  description: 'Get one meeting: its details, whether you can edit it, its participants (with user ids for assigning tasks), its shared meeting notes as Markdown, its open comment threads, and its tasks. Comments are kept out of the notes: each thread has the text it was made on (`quote`; `text_removed` when that text has since been deleted, `on_whole_notes` when it is about the notes as a whole) and its comments in order. Resolved threads are only counted, unless include_resolved_comments is true. The transcript is left out unless include_transcript is true, since it can be long.',
   appId: 'meetings',
   scope: 'meetings.read',
   readOnly: true,
   input: z.object({
     org: orgInput,
     meeting_id: meetingIdInput,
-    include_transcript: z.boolean().optional().describe('Include the full transcript text (default false).')
+    include_transcript: z.boolean().optional().describe('Include the full transcript text (default false).'),
+    include_resolved_comments: z.boolean().optional().describe('Include resolved comment threads too (default false).')
   }).strict(),
   handler: async (input, ctx) => {
     return await run(ctx, input.org, 'meetings.read', async (tx, tenant) => {
@@ -162,6 +188,8 @@ export const getMeetingTool = defineMcpTool({
         .execute()
       const users = await loadMeetingsUsers(tx, [meeting.created_by, ...participants.map(p => p.user_id)])
       const notes = await readMeetingsDocument(tx, { orgId: tenant.orgId ?? null, meetingId: meeting.id })
+      const threads = await listMeetingsThreads(tx, { orgId: tenant.orgId ?? null, meetingId: meeting.id })
+      const shownThreads = input.include_resolved_comments ? threads : threads.filter(t => !t.resolved_at)
 
       // Listing tasks needs records access the token may not carry; the
       // meeting itself is still returned without them.
@@ -204,6 +232,8 @@ export const getMeetingTool = defineMcpTool({
               : { participant_id: p.id, user_id: null, name: p.name, email: p.email }
           }),
           notes_md: notes,
+          comments: shownThreads.map(threadForMcp),
+          resolved_comment_threads: threads.filter(t => t.resolved_at).length,
           transcript_chars: transcript?.length ?? 0,
           ...(input.include_transcript ? { transcript } : {}),
           tasks,
@@ -445,6 +475,80 @@ export const writeNotesTool = defineMcpTool({
   }
 })
 
+const commentBodyInput = meetingsCommentBodyInput
+  .describe('The comment as Markdown. Mention a person with [@ id="<user id>" label="Name"] (ids from meetings_list_people) to tell them, in the app and by email; link a card with [@ char="#" id="<type key>/<record id>" label="Card name"].')
+
+const commentIdInput = z.string().uuid().describe('A comment or thread id, from the comments in meetings_get.')
+
+export const addCommentTool = defineMcpTool({
+  name: 'meetings_add_comment',
+  title: 'Comment on Meeting Notes',
+  description: 'Start a comment thread on a meeting\'s shared notes, to ask a question or suggest a change without editing the notes themselves. Pass `quote` to comment on that text: it must appear exactly once in the notes, quoted as it reads (no Markdown formatting) from within one paragraph, heading or list item; quote more of the line if it appears more than once. Without `quote` the comment is about the notes as a whole. Anyone with the notes open sees it at once; people it mentions are told. Check meetings_get first: if an open thread already covers it, reply there with meetings_reply_comment instead. Requires being able to open the meeting.',
+  appId: 'meetings',
+  scope: 'meetings.read',
+  input: z.object({
+    org: orgInput,
+    meeting_id: meetingIdInput,
+    body: commentBodyInput,
+    quote: z.string().trim().min(1).max(MEETINGS_MAX_QUOTE_CHARS).optional().describe('The text in the notes to comment on, exactly as it reads.')
+  }).strict(),
+  handler: async (input, ctx) => {
+    return await run(ctx, input.org, 'meetings.read', async (tx, tenant) => {
+      await requireMeeting(tx, tenant, input.meeting_id)
+      const target = { orgId: tenant.orgId ?? null, meetingId: input.meeting_id }
+      const anchor = input.quote ? await meetingsAnchorQuote(tx, target, input.quote) : null
+      const id = await createMeetingsThread(tx, { userId: tenant.userId, orgId: target.orgId }, input.meeting_id, { body: input.body, anchor })
+      await mcpLog('CREATE', 'meetings_comments', id, ctx, { meeting_id: input.meeting_id, anchored: !!anchor }, tx)
+      return text(anchor ? `Commented on "${anchor.quote}".` : 'Commented on the notes.', { meeting_id: input.meeting_id, thread_id: id })
+    })
+  }
+})
+
+export const replyCommentTool = defineMcpTool({
+  name: 'meetings_reply_comment',
+  title: 'Reply to Meeting Notes Comment',
+  description: 'Reply to a comment thread on a meeting\'s shared notes (thread or comment ids from meetings_get). Everyone already in the thread is told, and so is anyone the reply mentions. Requires being able to open the meeting.',
+  appId: 'meetings',
+  scope: 'meetings.read',
+  input: z.object({
+    org: orgInput,
+    comment_id: commentIdInput,
+    body: commentBodyInput
+  }).strict(),
+  handler: async (input, ctx) => {
+    return await run(ctx, input.org, 'meetings.read', async (tx, tenant) => {
+      const thread = await meetingsThreadOf(tx, await requireMeetingsComment(tx, input.comment_id))
+      await requireMeeting(tx, tenant, thread.meeting_id)
+      const id = await replyToMeetingsThread(tx, { userId: tenant.userId, orgId: tenant.orgId ?? null }, thread, input.body)
+      await mcpLog('CREATE', 'meetings_comments', id, ctx, { thread_id: thread.id }, tx)
+      return text('Replied.', { meeting_id: thread.meeting_id, thread_id: thread.id, comment_id: id })
+    })
+  }
+})
+
+export const resolveCommentTool = defineMcpTool({
+  name: 'meetings_resolve_comment',
+  title: 'Resolve Meeting Notes Comment',
+  description: 'Resolve a comment thread on a meeting\'s shared notes once it has been dealt with, or reopen a resolved one (resolved: false). A resolved thread is hidden from the notes but kept, and anyone can reopen it. Requires being able to open the meeting.',
+  appId: 'meetings',
+  scope: 'meetings.read',
+  input: z.object({
+    org: orgInput,
+    comment_id: commentIdInput,
+    resolved: z.boolean().optional().describe('true (default) resolves the thread; false reopens it.')
+  }).strict(),
+  handler: async (input, ctx) => {
+    const resolved = input.resolved ?? true
+    return await run(ctx, input.org, 'meetings.read', async (tx, tenant) => {
+      const thread = await meetingsThreadOf(tx, await requireMeetingsComment(tx, input.comment_id))
+      await requireMeeting(tx, tenant, thread.meeting_id)
+      await setMeetingsThreadResolved(tx, { userId: tenant.userId, orgId: tenant.orgId ?? null }, thread, resolved)
+      await mcpLog('UPDATE', 'meetings_comments', thread.id, ctx, { resolved }, tx)
+      return text(resolved ? 'Resolved the thread.' : 'Reopened the thread.', { meeting_id: thread.meeting_id, thread_id: thread.id, resolved })
+    })
+  }
+})
+
 const shareInput = z.boolean().optional().describe('Set true to assign someone who can\'t see the task yet; doing so shares it with them. Without it the call is refused and names those people, so confirm with the user first.')
 
 export const addTasksTool = defineMcpTool({
@@ -494,5 +598,8 @@ export const meetingsMcpTools = [
   deleteMeetingTool,
   addParticipantsTool,
   writeNotesTool,
+  addCommentTool,
+  replyCommentTool,
+  resolveCommentTool,
   addTasksTool
 ]

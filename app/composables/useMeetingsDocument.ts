@@ -1,13 +1,14 @@
 // Client side of a meeting's live shared notes: a Yjs doc kept in sync with
 // the document socket, plus awareness for presence and cursors. Reconnects
-// with a fresh ticket after a drop.
+// with a fresh ticket after a drop. `onComments` runs when the server says the
+// notes' comments changed, and after a reconnect, when some may have been missed.
 import * as Y from 'yjs'
 import * as syncProtocol from 'y-protocols/sync'
 import * as awarenessProtocol from 'y-protocols/awareness'
 import * as encoding from 'lib0/encoding'
 import * as decoding from 'lib0/decoding'
 
-const MESSAGE = { sync: 0, awareness: 1, snapshot: 2, auth: 3 } as const
+const MESSAGE = { sync: 0, awareness: 1, snapshot: 2, auth: 3, comments: 4 } as const
 
 const CURSOR_COLORS = ['#e5484d', '#f76b15', '#ffc53d', '#46a758', '#12a594', '#0090ff', '#8e4ec6', '#d6409f']
 
@@ -25,7 +26,7 @@ function colorFor(id: string): string {
   return CURSOR_COLORS[h % CURSOR_COLORS.length]!
 }
 
-export function useMeetingsDocument(meetingId: string) {
+export function useMeetingsDocument(meetingId: string, options: { onComments?: () => void } = {}) {
   const doc = new Y.Doc()
   const awareness = new awarenessProtocol.Awareness(doc)
   const status = ref<'connecting' | 'connected' | 'offline'>('connecting')
@@ -39,6 +40,7 @@ export function useMeetingsDocument(meetingId: string) {
   let attempt = 0
   let retryTimer: ReturnType<typeof setTimeout> | null = null
   let changedLocally = false
+  let connectedBefore = false
 
   // Marks remote changes so they aren't echoed back to the server.
   const provider = {}
@@ -89,6 +91,8 @@ export function useMeetingsDocument(meetingId: string) {
       if (encoding.length(encoder) > 1) ws?.send(encoding.toUint8Array(encoder))
     } else if (type === MESSAGE.awareness) {
       awarenessProtocol.applyAwarenessUpdate(awareness, decoding.readVarUint8Array(decoder), provider)
+    } else if (type === MESSAGE.comments) {
+      options.onComments?.()
     }
   }
 
@@ -134,6 +138,8 @@ export function useMeetingsDocument(meetingId: string) {
         encoding.writeVarUint(e, MESSAGE.sync)
         syncProtocol.writeSyncStep1(e, doc)
       })
+      if (connectedBefore) options.onComments?.()
+      connectedBefore = true
       sendMessage((e) => {
         encoding.writeVarUint(e, MESSAGE.awareness)
         encoding.writeVarUint8Array(e, awarenessProtocol.encodeAwarenessUpdate(awareness, [doc.clientID]))

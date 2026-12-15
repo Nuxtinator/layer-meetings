@@ -21,12 +21,42 @@ export async function notifyMeetingsMentions(
 ): Promise<void> {
   const ids = userIds.filter(id => id !== actorId)
   if (ids.length === 0) return
+  const open = await meetingsUsersWhoCanOpen(tx, target, ids)
+  if (!open || open.userIds.length === 0) return
+
+  const actor = actorId
+    ? await tx.selectFrom('users').select('display_name').where('id', '=', actorId).executeTakeFirst()
+    : undefined
+  await createNotification(tx, open.userIds.map(userId => ({
+    userId,
+    appId: 'meetings',
+    title: `${actor?.display_name || 'Someone'} mentioned you in meeting notes`,
+    body: open.title,
+    icon: 'i-lucide-at-sign',
+    link: `/meetings/${target.meetingId}`,
+    actorId,
+    email: 'immediate' as const
+  })))
+}
+
+/**
+ * Which of `userIds` can open the meeting, so a notice gives nothing away to
+ * anyone else: its participants and creator, and for an org-wide meeting every
+ * member of the org. Null when the meeting is gone.
+ */
+export async function meetingsUsersWhoCanOpen(
+  tx: MeetingsTx,
+  target: { orgId: string | null, meetingId: string },
+  userIds: string[]
+): Promise<{ title: string, userIds: string[] } | null> {
   const meeting = await tx
     .selectFrom('meetings')
     .select(['title', 'visibility', 'created_by'])
     .where('id', '=', target.meetingId)
     .executeTakeFirst()
-  if (!meeting) return
+  if (!meeting) return null
+  const ids = [...new Set(userIds)]
+  if (ids.length === 0) return { title: meeting.title, userIds: [] }
 
   const allowed = new Set<string>()
   if (meeting.created_by) allowed.add(meeting.created_by)
@@ -43,20 +73,5 @@ export async function notifyMeetingsMentions(
       : await tx.selectFrom('users').select('id as user_id').where('id', 'in', ids).execute()
     for (const m of members) allowed.add(m.user_id)
   }
-  const recipients = ids.filter(id => allowed.has(id))
-  if (recipients.length === 0) return
-
-  const actor = actorId
-    ? await tx.selectFrom('users').select('display_name').where('id', '=', actorId).executeTakeFirst()
-    : undefined
-  await createNotification(tx, recipients.map(userId => ({
-    userId,
-    appId: 'meetings',
-    title: `${actor?.display_name || 'Someone'} mentioned you in meeting notes`,
-    body: meeting.title,
-    icon: 'i-lucide-at-sign',
-    link: `/meetings/${target.meetingId}`,
-    actorId,
-    email: 'immediate' as const
-  })))
+  return { title: meeting.title, userIds: ids.filter(id => allowed.has(id)) }
 }
