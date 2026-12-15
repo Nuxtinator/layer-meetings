@@ -67,8 +67,27 @@ export interface MeetingsDocumentRevisionsTable {
   updated_at: Timestamp
 }
 
+export interface MeetingsCommentsTable {
+  id: Generated<string>
+  meeting_id: string
+  thread_id: string | null
+  author_id: string | null
+  client_id: string | null
+  body: string
+  anchor_start: string | null
+  anchor_end: string | null
+  quote: string | null
+  resolved_at: Timestamp | null
+  resolved_by: string | null
+  edited_at: Timestamp | null
+  deleted_at: Timestamp | null
+  created_at: Timestamp
+  updated_at: Timestamp
+}
+
 declare global {
   interface NuxtinatorDatabaseTables {
+    meetings_comments: MeetingsCommentsTable
     meetings_documents: MeetingsDocumentsTable
     meetings_document_revisions: MeetingsDocumentRevisionsTable
     meetings: MeetingsTable

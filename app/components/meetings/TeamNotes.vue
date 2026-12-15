@@ -6,21 +6,36 @@
 // a card, from the toolbar or the "/" menu. Notes can also hold tables, edited
 // from a toolbar that shows while the cursor is in one. Headings fold like
 // Google Docs' collapsible headings; what each person folds stays in their own browser.
+// Selected text can be commented on from a button beside the selection (or
+// Mod-Alt-M); comments stay out of the notes and show as highlights.
 import type { EditorSuggestionMenuItem, EditorToolbarItem } from '@nuxt/ui'
 import { Extension } from '@tiptap/core'
 import Collaboration from '@tiptap/extension-collaboration'
 import { yCursorPlugin } from '@tiptap/y-tiptap'
 import type { EditorView } from '@tiptap/pm/view'
+import { TextSelection } from '@tiptap/pm/state'
 import type { MeetingsNotesLinkTarget } from './NotesLinkPopover.vue'
 import { useMeetingsDocument } from '../../composables/useMeetingsDocument'
 import { MeetingsFold, setAllMeetingsFolds } from '../../utils/meetings-fold'
 import { meetingsNotesExtensions, meetingsTableHandlers } from '../../utils/meetings-notes-editor'
+import { useMeetingsComments } from '../../composables/useMeetingsComments'
+import {
+  MeetingsComments,
+  meetingsSelectionAnchor,
+  setMeetingsCommentsInput,
+  showMeetingsCommentText,
+  type MeetingsCommentsInput
+} from '../../utils/meetings-comments-editor'
 
 const props = defineProps<{
   meetingId: string
 }>()
 
-const { doc, awareness, status, synced, canEdit, ready, peers, queueSnapshot } = useMeetingsDocument(props.meetingId)
+const comments = useMeetingsComments()
+
+const { doc, awareness, status, synced, canEdit, ready, peers, queueSnapshot } = useMeetingsDocument(props.meetingId, {
+  onComments: () => comments?.refresh()
+})
 
 const historyOpen = ref(false)
 
@@ -47,8 +62,57 @@ const extensions = [
     storageKey: `meetings-notes-folded:${props.meetingId}`,
     onChange: (info) => { folds.value = info },
     onView: (view) => { foldView.value = view }
+  }),
+  MeetingsComments.configure({
+    // Until the notes are in sync their text isn't all here yet, so nothing counts as removed.
+    onPositions: (positions) => {
+      if (comments) comments.positions.value = synced.value ? positions : null
+      if (comments?.pendingText.value && synced.value && positions.get(comments.pendingText.value) === null) comments.pendingText.value = null
+      showPendingText()
+    },
+    onActivate: id => comments?.show(id),
+    onComment: () => startComment(),
+    onView: (view) => { commentsView.value = view }
   })
 ]
+
+const commentsView = shallowRef<EditorView | null>(null)
+
+const commentsInput = computed<MeetingsCommentsInput>(() => ({
+  threads: (comments?.openThreads.value ?? []).flatMap(t => t.anchor ? [{ id: t.id, ...t.anchor }] : []),
+  activeId: comments?.activeId.value ?? null,
+  draft: comments?.draft.value?.anchor ?? null
+}))
+
+// Positions found before the notes are in sync don't count, so syncing works them out again.
+watch([commentsInput, commentsView, synced], ([input, view]) => {
+  if (view) setMeetingsCommentsInput(view, { ...input })
+}, { immediate: true })
+
+// A thread's text is shown once the notes have it, which on a page just
+// opened from a notification is after they mount and sync.
+function showPendingText() {
+  const id = comments?.pendingText.value
+  if (id && commentsView.value && synced.value && showMeetingsCommentText(commentsView.value, id)) comments!.pendingText.value = null
+}
+watch(() => comments?.pendingText.value, showPendingText, { immediate: true })
+
+onBeforeUnmount(() => {
+  if (comments) comments.positions.value = null
+})
+
+// The selection collapses to its end, so the Comment button goes; the text keeps a highlight while the comment is written.
+function startComment() {
+  const view = commentsView.value
+  const anchor = view ? meetingsSelectionAnchor(view.state) : null
+  if (!view || !anchor) return
+  view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, view.state.selection.to)))
+  comments?.startDraft(anchor)
+}
+
+const commentToolbarItems = [[{ slot: 'comment' }]] as EditorToolbarItem[][]
+const showCommentButton = ({ view, state }: { view: EditorView, state: EditorView['state'] }) =>
+  !!comments && (view.hasFocus() || !view.editable) && !!meetingsSelectionAnchor(state)
 
 // A click on a "#" chip or a link shows what it points at in a small card
 // with Open, as Google Docs does (in view-only notes too); Cmd/Ctrl-click
@@ -230,6 +294,21 @@ function onMarkdown(value: unknown) {
             @click="toggleAllFolds"
           />
         </UTooltip>
+        <UTooltip
+          v-if="comments"
+          text="Comments"
+        >
+          <UButton
+            icon="i-lucide-message-square-text"
+            :label="comments.count.value ? String(comments.count.value) : undefined"
+            :variant="comments.open.value ? 'soft' : 'ghost'"
+            color="neutral"
+            size="xs"
+            :aria-label="comments.count.value ? `Comments, ${comments.count.value} open` : 'Comments'"
+            :aria-pressed="comments.open.value"
+            @click="comments.open.value ? (comments.open.value = false) : comments.show()"
+          />
+        </UTooltip>
         <UTooltip text="Version history">
           <UButton
             icon="i-lucide-history"
@@ -240,7 +319,7 @@ function onMarkdown(value: unknown) {
             @click="historyOpen = true"
           />
         </UTooltip>
-        <InfoTip text="Everyone who can edit this meeting writes here together and sees each other's changes as they type. Click the arrow beside a heading to fold what's under it; that only changes what you see. Earlier versions are in the version history." />
+        <InfoTip text="Everyone who can edit this meeting writes here together and sees each other's changes as they type. Click the arrow beside a heading to fold what's under it; that only changes what you see. Select text to comment on it; comments stay out of the notes. Earlier versions are in the version history." />
       </div>
     </template>
 
@@ -287,6 +366,26 @@ function onMarkdown(value: unknown) {
         :should-show="showTableToolbar"
         :get-referenced-virtual-element="() => tableAnchor(editor)"
       />
+      <UEditorToolbar
+        v-if="comments"
+        :editor="editor"
+        :items="commentToolbarItems"
+        layout="bubble"
+        plugin-key="commentMenu"
+        :should-show="showCommentButton"
+      >
+        <template #comment>
+          <UButton
+            icon="i-lucide-message-square-plus"
+            label="Comment"
+            color="neutral"
+            variant="ghost"
+            size="sm"
+            @mousedown.prevent
+            @click="startComment"
+          />
+        </template>
+      </UEditorToolbar>
       <template v-if="canEdit">
         <UEditorSuggestionMenu
           :editor="editor"
@@ -326,6 +425,14 @@ function onMarkdown(value: unknown) {
 </template>
 
 <style>
+.meetings-team-notes .meetings-comment {
+  background-color: rgb(245 158 11 / 0.16);
+  border-bottom: 2px solid rgb(245 158 11 / 0.65);
+}
+.meetings-team-notes .meetings-comment.is-active {
+  background-color: rgb(245 158 11 / 0.38);
+  border-bottom-color: rgb(217 119 6);
+}
 .meetings-notes-body .tableWrapper {
   overflow-x: auto;
 }
