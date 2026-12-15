@@ -18,13 +18,11 @@
       "@nuxtinator/views": ">=0.1.0"
     }
   },
-  "dependencies": {
-    "@tiptap/extension-table": "^3.0.0"
-  },
   "peerDependencies": {
     "@tiptap/core": "^3.0.0",
     "@tiptap/extension-code": "^3.0.0",
     "@tiptap/extension-collaboration": "^3.0.0",
+    "@tiptap/extension-table": "^3.0.0",
     "@tiptap/extension-list": "^3.0.0",
     "@tiptap/extension-mention": "^3.0.0",
     "@tiptap/markdown": "^3.0.0",
