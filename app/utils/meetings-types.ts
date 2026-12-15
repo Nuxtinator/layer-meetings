@@ -91,3 +91,31 @@ export interface MeetingNotesRevision {
   created_at: string
   updated_at: string
 }
+
+export interface MeetingComment {
+  id: string
+  author: MeetingsUser | null
+  /** Markdown, like a rich text field's value; empty once deleted. */
+  body: string
+  /** A thread's first comment, deleted while it had replies. */
+  deleted: boolean
+  /** Name of the connected app it came through; null for the web. */
+  via_client: string | null
+  created_at: string
+  edited_at: string | null
+}
+
+/** A comment thread on a meeting's shared notes; its first comment starts it. */
+export interface MeetingCommentThread {
+  id: string
+  /** Where its text sits in the notes; null for a comment on the notes as a whole. */
+  anchor: { start: string, end: string } | null
+  /** The text it was made on, as it read then. */
+  quote: string | null
+  /** The text it was made on is no longer in the notes. */
+  text_removed: boolean
+  resolved_at: string | null
+  resolved_by: MeetingsUser | null
+  created_at: string
+  comments: MeetingComment[]
+}

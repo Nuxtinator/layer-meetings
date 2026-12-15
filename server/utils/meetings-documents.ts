@@ -1,7 +1,8 @@
 // Live shared notes. Each open meeting document is a room held in memory on
 // this server: a Yjs doc plus awareness (who is here, where their cursor is).
-// Peers speak the y-websocket sync and awareness messages, plus two of our
-// own: an auth message carrying a ticket, and a Markdown snapshot of the doc.
+// Peers speak the y-websocket sync and awareness messages, plus three of our
+// own: an auth message carrying a ticket, a Markdown snapshot of the doc, and
+// (server to peers) word that the notes' comments changed.
 // Rooms persist to meetings_documents shortly after each change and when the
 // last peer leaves; each save also updates the notes' version history and
 // tells the people it newly mentions.
@@ -28,7 +29,7 @@ import {
   type MeetingsSectionEdit
 } from './meetings-markdown'
 
-export const MEETINGS_DOC_MESSAGE = { sync: 0, awareness: 1, snapshot: 2, auth: 3 } as const
+export const MEETINGS_DOC_MESSAGE = { sync: 0, awareness: 1, snapshot: 2, auth: 3, comments: 4 } as const
 
 const TICKET_SCOPE = 'meetings.document'
 const AUTH_TIMEOUT_MS = 10_000
@@ -376,6 +377,40 @@ export async function closeMeetingsDocPeer(peer: Peer) {
 export interface MeetingsDocTarget {
   orgId: string | null
   meetingId: string
+}
+
+// Tells everyone with the notes open that its comments changed, so they fetch them again.
+export function broadcastMeetingsComments(target: MeetingsDocTarget): void {
+  const room = rooms.get(roomKey(target.orgId, target.meetingId))
+  if (!room) return
+  const encoder = encoding.createEncoder()
+  encoding.writeVarUint(encoder, MEETINGS_DOC_MESSAGE.comments)
+  const message = encoding.toUint8Array(encoder)
+  for (const conn of room.conns.values()) send(conn, message)
+}
+
+// Runs `fn` on the shared notes' Yjs doc: the open room's when there is one
+// (it may hold edits not saved yet), else a copy of the saved document.
+export async function withMeetingsNotesDoc<T>(tx: MeetingsTx, target: MeetingsDocTarget, fn: (doc: Y.Doc) => T): Promise<T> {
+  const room = rooms.get(roomKey(target.orgId, target.meetingId))
+  let loaded = false
+  if (room) {
+    try {
+      await room.loaded
+      loaded = true
+    } catch {
+      // A room that failed to load falls back to the saved copy.
+    }
+  }
+  if (room && loaded) return fn(room.doc)
+  const row = await tx.selectFrom('meetings_documents').select('ydoc').where('meeting_id', '=', target.meetingId).executeTakeFirst()
+  const doc = new Y.Doc()
+  try {
+    if (row) Y.applyUpdate(doc, new Uint8Array(row.ydoc))
+    return fn(doc)
+  } finally {
+    doc.destroy()
+  }
 }
 
 // The shared notes as Markdown, from the open room when there is one (it may

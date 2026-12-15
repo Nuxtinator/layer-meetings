@@ -14,6 +14,7 @@ records, so they show up in everyone's task views.
 | **Participant** | A team member, or an outside guest (name and optional email) |
 | **File** | Any file uploaded to the private bucket; audio and video get an inline player |
 | **Meeting notes** | One shared document per meeting, edited live |
+| **Comment** | A thread on the meeting notes, started on selected text or on the notes as a whole, with replies; kept out of the notes |
 | **Note** | One per user per meeting, in Markdown, private to its author |
 | **Task** | A `task` record (records layer) whose `meeting` field points at the meeting |
 
@@ -67,6 +68,23 @@ the notes, and through a rename made in the same browser. A cursor that
 lands in folded text unfolds it. Agents make a collapsible section by writing
 a heading; `<details>` and other HTML stay plain text.
 
+**Comments** sit on the notes without being part of them, so nobody reads
+them as agenda and Markdown, AI and MCP reads of the notes never include
+them. Selecting text shows a Comment button beside it (or press
+Cmd/Ctrl+Alt+M); the + in the comments panel comments on the notes as a
+whole. Commented text is highlighted, and clicking it opens its thread. The
+comment button in the notes header (with the count of open threads) switches
+the side panel to the comments: those on the whole notes first, then threads
+in the order their text appears, then any whose text has been removed, then
+resolved ones, folded away. Threads have replies, edit and delete of your own
+comments, and Resolve (hides the highlight; anyone can reopen). A thread on
+selected text stores where that text is as two Yjs relative positions plus
+the text as it read (`meetings_comments`), so it follows the text through
+everyone's edits; when the text is deleted, or its block is rewritten by
+`meetings_write_notes` or a restore, the thread moves to "Text removed" with
+its quote kept. Comment changes reach everyone with the notes open over the
+notes socket.
+
 **Tasks** lists the meeting's task records (those whose `meeting` field
 points at it) through the records API: add, edit, tick done (the task's
 first closed status) and delete in place, with a link to each task's record
@@ -90,10 +108,17 @@ up to 4 GB each.
   asks first, as it does everywhere in records.
 - Removing a team member from a meeting leaves the tasks assigned to them.
 - Deleting a meeting deletes its tasks.
+- Anyone who can see a meeting can comment on its notes, reply, resolve and
+  reopen. Only a comment's author can edit or delete it.
 
 ## Notifications
 
 The records layer tells a task's new assignee, in the app and by email.
+
+People mentioned in the meeting notes, and in a comment, are told in the app
+and by email. A reply to a comment thread tells everyone who has commented in
+it. Only people who can open the meeting are told; the notice links to the
+thread.
 
 ## AI
 
@@ -136,13 +161,16 @@ registers these tools (via [modules/meetings-mcp.ts](modules/meetings-mcp.ts)):
 | Tool | Does | Scope |
 |---|---|---|
 | `meetings_list` | Meetings you can see, newest first, filtered by title | `meetings.read` |
-| `meetings_get` | One meeting: details, participants, shared notes as Markdown, tasks; transcript on request | `meetings.read` |
+| `meetings_get` | One meeting: details, participants, shared notes as Markdown, open comment threads, tasks; transcript and resolved comments on request | `meetings.read` |
 | `meetings_list_people` | Org members, for participants and assignees | `meetings.read` |
 | `meetings_create` | A meeting, with summary, team members, guests and transcript | `meetings.create` |
 | `meetings_update` | Title, summary, time, location, visibility or transcript | `meetings.read` |
 | `meetings_delete` | Deletes a meeting with its notes, tasks and files; creator or meetings admin, and only with `confirm: true` | `meetings.read` |
 | `meetings_add_participants` | Team members and guests | `meetings.read` |
 | `meetings_write_notes` | Appends Markdown to the shared meeting notes, or replaces them | `meetings.read` |
+| `meetings_add_comment` | Starts a comment thread on a quote from the notes (it must match one place) or on the notes as a whole | `meetings.read` |
+| `meetings_reply_comment` | Replies to a comment thread | `meetings.read` |
+| `meetings_resolve_comment` | Resolves or reopens a comment thread | `meetings.read` |
 | `meetings_add_tasks` | Tasks linked to the meeting, with assignee and due date | `meetings.read` |
 
 Changing a meeting follows the same rules as the app: anyone who can see an

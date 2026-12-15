@@ -2,10 +2,12 @@
 // One meeting, laid out for running it from the notes: the page fits the
 // window, with a one-line header, the notes / transcript / files tabs taking
 // most of it, and participants, tasks and my notes beside them. Only the tab
-// content and the side panel scroll.
+// content and the side panel scroll. The side panel switches to the notes'
+// comments when they are opened; `?comment=<thread id>` opens one thread.
 import type { MeetingDetail, MeetingsUser } from '../../utils/meetings-types'
 import { MEETINGS_MAX_SUMMARY_CHARS, formatMeetingDay, fromLocalInput, toLocalInput } from '../../utils/meetings-format'
 import { useMeetingsAiAvailable, useMeetingsApi } from '../../composables/useMeetingsApi'
+import { provideMeetingsComments } from '../../composables/useMeetingsComments'
 
 definePageMeta({
   middleware: 'auth'
@@ -65,6 +67,28 @@ const summaryExpanded = ref(false)
 
 // Below lg, participants, tasks and my notes open from a header button instead of sitting under the notes.
 const sidePanelOpen = ref(false)
+
+const comments = provideMeetingsComments(() => meetingId.value)
+onMounted(() => comments.refresh())
+watch(comments.panelRequest, () => {
+  sidePanelOpen.value = true
+})
+
+function openTasksAndPeople() {
+  comments.open.value = false
+  sidePanelOpen.value = true
+}
+
+// A notification about a comment links here with ?comment=<thread id>; it
+// opens on the notes tab with that thread.
+watch([() => route.query.comment, meeting], ([id, m]) => {
+  if (typeof id !== 'string' || !m) return
+  comments.show(id, { showText: true })
+  const query = { ...route.query }
+  delete query.comment
+  delete query.tab
+  router.replace({ query })
+}, { immediate: true })
 
 function caretToEnd(e: FocusEvent) {
   const el = e.target as HTMLTextAreaElement
@@ -312,7 +336,7 @@ async function confirmDelete() {
             class="lg:hidden"
             aria-label="Participants, tasks and my notes"
             :aria-expanded="sidePanelOpen"
-            @click="sidePanelOpen = true"
+            @click="openTasksAndPeople"
           >
             <span class="hidden sm:inline">Tasks and people</span>
           </UButton>
@@ -453,22 +477,33 @@ async function confirmDelete() {
               @click="sidePanelOpen = false"
             />
           </div>
-          <MeetingsParticipants
-            :meeting="meeting"
-            :users="users"
-            @changed="loadMeeting"
+          <MeetingsCommentsPanel
+            v-if="comments.open.value"
+            :comments="comments"
+            @close="comments.open.value = false"
           />
-          <MeetingsTasks
-            :meeting="meeting"
-            :users="users"
-            :ai-available="tasksAi"
-            @changed="loadMeeting"
-          />
-          <MeetingsNotes
-            :key="meeting.id"
-            :meeting="meeting"
-            :ai-available="summaryAi"
-          />
+          <!-- Hidden rather than unmounted, so my notes keep any edit not saved yet. -->
+          <div
+            v-show="!comments.open.value"
+            class="space-y-4"
+          >
+            <MeetingsParticipants
+              :meeting="meeting"
+              :users="users"
+              @changed="loadMeeting"
+            />
+            <MeetingsTasks
+              :meeting="meeting"
+              :users="users"
+              :ai-available="tasksAi"
+              @changed="loadMeeting"
+            />
+            <MeetingsNotes
+              :key="meeting.id"
+              :meeting="meeting"
+              :ai-available="summaryAi"
+            />
+          </div>
         </div>
       </div>
 
